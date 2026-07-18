@@ -160,10 +160,12 @@ async function ensureProgramDeployed(): Promise<void> {
   const soPath = join(process.cwd(), "target", "deploy", "matchpulse.so");
   const idlJsonPath = join(process.cwd(), "target", "idl", "matchpulse.json");
   // The program keypair must match declare_id!, but target/ is gitignored —
-  // install the committed demo program keypair (program-keypair.json, a
-  // deploy-authority key for this demo program id, not a funds key) so a
-  // fresh clone deploys at the declared address instead of a random one
-  // (which fails with DeclaredProgramIdMismatch).
+  // install the committed keypair (program-keypair.json) so a fresh clone
+  // deploys at the declared address instead of a random one (which fails
+  // with DeclaredProgramIdMismatch). NOTE: this is the program account
+  // IDENTITY keypair, committed for reproducible local demos only — anyone
+  // holding it can occupy this address on clusters where the program is
+  // not yet deployed. Never reuse this identity for a production program.
   const programKeypairPath = join(
     process.cwd(),
     "target",

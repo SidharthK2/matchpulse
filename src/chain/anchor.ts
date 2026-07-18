@@ -475,11 +475,11 @@ export class AnchorChainClient implements ChainClient {
   }
 
   /**
-   * Trustless settlement path (not part of `ChainClient` and not wired into
-   * the keeper/server — the orchestrator integrates this after review; see
-   * MATCHPULSE_SPEC.md's "TxLINE proof target"). Settles the market
-   * permissionlessly by CPI-proving the claimed `outcome` against TxLINE's
-   * on-chain daily score root, via `settle_market_with_proof`. `proof` is
+   * Trustless settlement path (part of `ChainClient`; the keeper prefers it
+   * whenever a captured proof exists — see MATCHPULSE_SPEC.md's "TxLINE
+   * proof target"). Settles the market permissionlessly by CPI-proving the
+   * claimed `outcome` against TxLINE's on-chain daily score root, via
+   * `settle_market_with_proof`. `proof` is
    * the raw `GET /scores/stat-validation` response shape (see
    * `TxLineStatValidationResponse` above / fixtures/captured/proofs.json);
    * this method transforms it with `buildStatValidationInputFromTxLineProof`

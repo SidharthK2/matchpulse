@@ -22,6 +22,19 @@ const STATUS_CLASS: Record<string, string> = {
   void: "border-muted-foreground text-muted-foreground bg-muted/40",
 };
 
+const PHASE_LABEL: Record<string, string> = {
+  PRE: "Pre-match",
+  H1: "First half",
+  HT: "Halftime",
+  H2: "Second half",
+  FINAL: "Full time",
+  ABANDONED: "Abandoned",
+};
+
+function humanizePhase(phase: string): string {
+  return PHASE_LABEL[phase] ?? phase;
+}
+
 function MarketStatusBadge({ status }: { status: string }) {
   return (
     <Badge variant="outline" className={cn("uppercase", STATUS_CLASS[status])}>
@@ -349,7 +362,7 @@ function OddsSummary({ state }: { state: DemoState }) {
 }
 
 function OnChainEvidence({ state }: { state: DemoState }) {
-  const { threshold: t, market } = state;
+  const { threshold: t, market, replay } = state;
   return (
     <details className="group rounded-lg border p-3">
       <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground select-none">
@@ -358,6 +371,11 @@ function OnChainEvidence({ state }: { state: DemoState }) {
         <span className="hidden text-xs group-open:inline">(hide)</span>
       </summary>
       <div className="mt-3 flex flex-col gap-4 text-sm">
+        <div className="flex flex-wrap gap-5 font-mono text-xs text-muted-foreground">
+          <span>replay status: {replay.status}</span>
+          <span>phase code: {replay.phase}</span>
+          <span>seq: {replay.lastSequence}</span>
+        </div>
         {t && (
           <div className="flex flex-wrap items-center gap-2.5">
             {t.oddsDerived ? (
@@ -582,13 +600,13 @@ function App() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Badge variant="outline" className="text-muted-foreground">
-            Real TxLINE match data
+            Real TxLINE replay
           </Badge>
           <Badge variant="outline" className="text-muted-foreground">
-            SOL held on-chain
+            On-chain SOL escrow
           </Badge>
           <Badge variant="outline" className="text-muted-foreground">
-            Result proof verified
+            TxLINE proof settlement
           </Badge>
         </div>
       </header>
@@ -613,17 +631,20 @@ function App() {
           <div className="font-mono text-7xl font-bold leading-none sm:text-8xl">
             {replay.participant1Goals} &ndash; {replay.participant2Goals}
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-muted-foreground">
-            <Badge variant="outline" className="uppercase">
-              {replay.status}
-            </Badge>
-            <span className="font-mono">phase: {replay.phase}</span>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <span className="text-lg font-semibold">
+              {humanizePhase(replay.phase)}
+            </span>
             <Button
               variant="outline"
               className="border-sky-500 text-sky-400 hover:bg-sky-950/40"
               onClick={() => send({ type: "start" })}
             >
-              Start
+              {replay.status === "idle"
+                ? "Run live demo"
+                : replay.status === "finished"
+                ? "Replay demo"
+                : "Start"}
             </Button>
           </div>
         </CardContent>
@@ -704,7 +725,7 @@ function App() {
                   : "border-red-500 text-red-400"
               )}
             >
-              {state.verification.validated ? "Validated" : "Failed"}
+              {state.verification.validated ? "Result verified" : "Failed"}
             </Badge>
             <p className="text-sm">{state.verification.summary}</p>
             {state.verification.tx && (
@@ -719,51 +740,29 @@ function App() {
         </Card>
       )}
 
-      {state.winners.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm uppercase tracking-wide text-muted-foreground">
-              Winners
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2.5">
-            {state.winners.map((w) => (
-              <Badge
-                key={w}
-                className="border-emerald-500 bg-emerald-500 px-3.5 py-1 text-sm text-black uppercase"
-              >
-                Player {w}
-              </Badge>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm uppercase tracking-wide text-muted-foreground">
-            Market lifecycle
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ol className="flex flex-col gap-2.5">
-            {state.timeline.map((entry, i) => (
-              <li
-                key={i}
-                className={cn(
-                  "flex gap-3.5 border-l-2 pl-3 text-sm",
-                  entry.message.includes("FAILED") && "text-red-400"
-                )}
-              >
-                <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                  {formatClock(entry.at)}
-                </span>
-                <span>{entry.message}</span>
-              </li>
-            ))}
-          </ol>
-        </CardContent>
-      </Card>
+      <details className="group rounded-lg border p-3">
+        <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground select-none">
+          Technical event log{" "}
+          <span className="text-xs group-open:hidden">(show)</span>
+          <span className="hidden text-xs group-open:inline">(hide)</span>
+        </summary>
+        <ol className="mt-3 flex flex-col gap-2.5">
+          {state.timeline.map((entry, i) => (
+            <li
+              key={i}
+              className={cn(
+                "flex gap-3.5 border-l-2 pl-3 text-sm",
+                entry.message.includes("FAILED") && "text-red-400"
+              )}
+            >
+              <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                {formatClock(entry.at)}
+              </span>
+              <span>{entry.message}</span>
+            </li>
+          ))}
+        </ol>
+      </details>
 
       {state.chainMode === "anchor" && state.cluster && (
         <footer className="text-center font-mono text-xs text-muted-foreground">

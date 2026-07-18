@@ -8,7 +8,7 @@ MatchPulse turns halftime into an automatically created, odds-calibrated, verifi
 
 ## What it does
 
-Most prediction markets are created manually before a match, settled by an opaque operator, and paid out on trust. MatchPulse demonstrates that verified live sports data can drive the **complete market lifecycle — including the money** — with no human in the loop:
+Most prediction markets are created manually before a match, settled by an opaque operator, and paid out on trust. MatchPulse demonstrates that verified live sports data can drive the **complete market lifecycle — including the money** — without a human choosing the question or deciding the result:
 
 1. **Detect** — a deterministic rule watches TxLINE score updates; the halftime record of an eligible fixture fires the trigger.
 2. **Calibrate** — TxLINE StablePrice consensus odds pick the question: the total-goals line nearest 50% implied probability becomes the threshold `N` ("Will the match finish with at least N goals?"). If no totals market is available, a specified fallback (`halftimeTotal + 2`) kicks in — odds enhance the market, they never block it.
@@ -30,7 +30,7 @@ pnpm --dir app build      # build the UI once
 pnpm demo:local           # validator + deploy + demo server, all in one
 ```
 
-Open **http://localhost:8787**, press **Start**, and watch the replay: trigger fires at halftime, market opens with the odds-derived threshold, stake from wallets A and B (0.1 SOL each), market locks at the second-half kickoff, settles from the on-chain proof at the final record — then hit **Claim** on the winning wallet and watch it collect the 0.2 SOL pot. Re-running works — press Start again anytime; finished (or orphaned) markets are swept automatically.
+Open **http://localhost:8787** and press **Run live demo**. The replay pauses at halftime once the market opens — place **Player A on YES** and **Player B on NO** (0.1 SOL each); the second half continues automatically once both positions are confirmed (or press "Continue second half"). The market locks at the second-half kickoff and settles from the on-chain proof at the final record — then hit **Claim 0.2 SOL** on the winning player card. Re-running works — press Replay anytime; finished (or orphaned) markets are swept automatically.
 
 Other commands:
 
@@ -38,7 +38,7 @@ Other commands:
 pnpm demo:local:yes       # replay variant that settles YES (3-1 finish)
 pnpm demo:mock            # no validator needed: in-memory chain simulation
 pnpm smoke:engine         # off-chain engine smoke test
-anchor test --validator legacy   # on-chain program smoke tests (18)
+anchor test --validator legacy   # on-chain program smoke tests (20)
 pnpm check                # lint + typecheck + anchor tests
 ```
 
