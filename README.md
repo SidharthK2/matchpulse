@@ -1,108 +1,70 @@
-# txodds-world-cup-starter
+# MatchPulse
 
-Environment-validation starter for the Solana/TxODDS hackathon. It proves the
-local toolchain works end-to-end with one small PDA-backed Anchor program
-("settlement guard") plus a clearly-bounded TxODDS adapter area. **This is not
-the hackathon submission.**
+> When the whistle blows for halftime, a market opens.
 
-## Toolchain (verified working together)
+MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana. Built for the Solana × TxODDS World Cup hackathon.
 
-| Tool | Version |
-| --- | --- |
-| Rust | 1.96.0 (program pinned to 1.89.0 via `rust-toolchain.toml`) |
-| Solana CLI (Agave) | 3.1.10 (pinned by avm as Anchor 1.1.2's companion) |
-| Anchor CLI | 1.1.2 (via avm) |
-| Surfpool | 1.5.0 (installed, but see Known limitations) |
-| Node | 24.x, pnpm 11.x (no yarn/nvm — pnpm is the package manager) |
+![MatchPulse demo — settled market](docs/assets/demo-settled.png)
 
-PATH additions live in `~/.zprofile` / `~/.profile` (Solana) and
-`~/.local/bin` (Surfpool). avm/anchor come from `~/.cargo/bin`.
+## What it does
 
-## Everyday commands
+Most prediction markets are created manually before a match and settled by an opaque operator. MatchPulse demonstrates that verified live sports data can drive the **complete market lifecycle** with no human in the loop:
 
-```bash
-cd ~/repos/solana/txodds-world-cup-starter
-anchor build                      # compile program + regenerate IDL/types
-anchor test --validator legacy    # build, deploy to throwaway local validator, run mocha
-pnpm txodds:mock                  # run the mock TxODDS normalization script
-pnpm check                        # prettier + tsc + anchor test
-```
+1. **Detect** — a deterministic rule watches TxLINE score updates; the halftime record of an eligible fixture fires the trigger.
+2. **Calibrate** — TxLINE StablePrice consensus odds pick the question: the total-goals line nearest 50% implied probability becomes the threshold `N` ("Will the match finish with at least N goals?"). If no totals market is available, a specified fallback (`halftimeTotal + 2`) kicks in — odds enhance the market, they never block it.
+3. **Create** — a Market PDA is initialized on Solana, keyed deterministically by fixture and template.
+4. **Predict** — any wallet takes a YES/NO position (one per wallet, enforced by PDA init). Positions are proof-of-prediction records; no tokens, deposits, or payouts in this MVP.
+5. **Lock** — the first second-half update locks the market.
+6. **Settle** — the final score settles the market, with the outcome recorded on-chain along with the settlement sequence and proof hash.
 
-`pnpm test:program` == `anchor test --validator legacy`.
+Every state transition is a visible on-chain transaction.
 
-## Project structure
+## Quickstart
 
-```
-programs/txodds-world-cup-starter/src/lib.rs   the whole on-chain program
-tests/txodds-world-cup-starter.ts              mocha integration tests (TS)
-target/idl/ , target/types/                    generated IDL + TS types (after build)
-src/txodds/                                    TxODDS adapter boundary (internal model)
-scripts/inspect-match-update.ts                mock feed → normalize → hash demo
-fixtures/mock-match-update.json                hand-written mock (NOT TxODDS schema)
-docs/EVM_TO_SOLANA.md                          EVM→Solana cheat sheet
-.keys/hackathon-devnet.json                    burner wallet (gitignored, never commit)
-```
-
-## Wallet
-
-Project-specific burner only, at `.keys/hackathon-devnet.json`
-(pubkey `rTvMdxj6fShC121kFf1P6CvHAyCrBakFcekDoN2ErfJ`), wired up in
-`Anchor.toml` `[provider]`. It holds nothing real. Never reuse a funded
-wallet here; never commit `.keys/`.
-
-## How the pieces fit (EVM translation)
-
-- **PDA seed**: each match's state account lives at an address derived from
-  `["match", u64_le(match_id)]` + program id — the moral equivalent of
-  `mapping(uint64 => MatchSettlement)` storage slot derivation, but the
-  "slot" is a standalone account. Rust side: `seeds = [MATCH_SEED,
-  match_id.to_le_bytes()]` in `lib.rs`; TS side: `matchPda()` in the test.
-- **Test → program flow**: `anchor build` emits `target/idl/*.json` (the ABI)
-  and `target/types/*.ts`. The test does
-  `program.methods.initializeMatch(id).accountsPartial({...}).rpc()` — Anchor
-  encodes the instruction, lists the accounts, signs with the provider
-  (burner) wallet, sends to the local validator, and the generated types keep
-  it all typed. `anchor test` orchestrates: build → start throwaway
-  validator → deploy → run mocha → tear down.
-- **Auth**: `update_settlement` is guarded by `has_one = authority` +
-  `Signer` — the on-chain `msg.sender == owner` check. See
-  `docs/EVM_TO_SOLANA.md` for the full mapping.
-
-## Localnet vs devnet
-
-Everything defaults to **localnet** (`Anchor.toml` cluster + `solana config`
-set to `http://localhost:8899`). For a devnet experiment:
+Prerequisites: Rust, **Anchor 1.1.2** (via avm, which pins Agave 3.1.10), **Node 24**, **pnpm** (sole package manager — no npm/yarn).
 
 ```bash
-solana config set --url devnet          # or pass --url devnet per command
-solana balance .keys/hackathon-devnet.json --url devnet
-solana airdrop 2 rTvMdxj6fShC121kFf1P6CvHAyCrBakFcekDoN2ErfJ --url devnet
-anchor deploy --provider.cluster devnet # needs ~2 SOL of devnet funds
-solana config set --url localhost       # switch back when done
+pnpm install
+pnpm --dir app build      # build the UI once
+pnpm demo:local           # validator + deploy + demo server, all in one
 ```
 
-Never point this project at mainnet; the burner must never hold real funds.
+Open **http://localhost:8787**, press **Start**, and watch the replay: trigger fires at halftime, market opens with the odds-derived threshold, predict from wallets A and B, market locks at the second-half kickoff and settles from the final record. Re-running works — press Start again anytime.
 
-## Known limitations
+Other commands:
 
-- **Surfpool backend gap**: `anchor test` defaults to Surfpool, which starts
-  a simnet but never deploys the program (tests fail with "This program may
-  not be used for executing instructions"). Until that's understood, always
-  use `--validator legacy` (already baked into the pnpm scripts).
-- Tests fund the burner via an airdrop `before()` hook, so they work on any
-  local backend regardless of genesis funding.
-- `single`-file program template — fine for learning; switch to the
-  `multiple` template layout if the real project grows.
-- Node 24 runs the `src/txodds` TypeScript natively (type stripping); imports
-  there need explicit `.ts` extensions and `import type` for type-only
-  imports.
+```bash
+pnpm demo:local:yes       # replay variant that settles YES (3-1 finish)
+pnpm demo:mock            # no validator needed: in-memory chain simulation
+pnpm smoke:engine         # off-chain engine smoke test
+anchor test --validator legacy   # on-chain program smoke tests (12)
+pnpm check                # lint + typecheck + anchor tests
+```
 
-## Replace after official TxODDS docs arrive
+Explorer links in the UI point at `explorer.solana.com` with `customUrl=localhost:8899` — use a Chromium browser or Firefox (Safari blocks HTTPS→localhost requests).
 
-- [ ] Real feed payload shape → rewrite `src/txodds/types.ts` +
-      `normalizeMatchUpdate()` in `src/txodds/adapter.ts` (TODO markers inside).
-- [ ] Transport (REST/stream/SSE?) + auth → new client next to `adapter.ts`,
-      credentials via `.env` (see `.env.example`; never commit real values).
-- [ ] Replace `fixtures/mock-match-update.json` with a captured real payload.
-- [ ] Decide what actually goes on-chain (status codes, hash definition,
-      match id mapping) — current choices are placeholders.
+## Architecture
+
+```
+TxLINE payloads ──▶ adapter ──▶ normalized updates ──▶ keeper ──▶ ChainClient ──▶ Solana
+(fixtures/*.json)  (src/txodds)  (replay driver,        (state      │
+                                  src/engine)            machine)    ├─ memory.ts  (simulation)
+                                                            │        └─ anchor.ts  (real program)
+                                                            ▼
+                                                  WS server :8787 ──▶ one-screen UI (app/)
+```
+
+- **`programs/matchpulse/`** — the Anchor program. Market PDA (`["market", fixture_id_le, template_id]`) and Position PDA (`["position", market, user]`), instructions `create_market` / `predict` / `lock_market` / `settle_market` / `void_market`, plus `close_market` / `close_position` for rent hygiene on finished markets. Strict status machine: Open → Locked → Settled, with Void reachable from Open/Locked; no regression, no re-settlement.
+- **`src/`** — the off-chain engine: TxLINE adapter (the only module that knows raw payload shapes), replay driver with a halftime hold, deterministic trigger, threshold selection, keeper state machine, and the WebSocket demo server.
+- **`app/`** — one-screen Vite + React + Tailwind + shadcn/ui demo UI over a full-snapshot WebSocket protocol.
+- **`docs/MATCHPULSE_SPEC.md`** — the frozen product spec (scope authority). **`docs/CONTRACTS.md`** — the internal interface contracts between the three components.
+
+## Honest status
+
+- **Data**: the replay currently uses clearly-labeled mock fixtures shaped per the TxLINE soccer feed spec. Replacing them with a captured real TxLINE replay sequence (plus its settlement Merkle proofs) is the integration step the spec defines before the demo fixture is considered done.
+- **Settlement**: the keeper submits the outcome — the spec's documented fallback path. The target integration settles through TxLINE's `validate_stat_v2` on-chain with two predicates (YES proves total goals `GreaterThan N−1`, NO proves `LessThan N` against the `game_finalised` record), making settlement atomically trustless; the proof-hash and settlement-sequence fields are already recorded on-chain. See `docs/MATCHPULSE_SPEC.md`, "TxLINE proof target".
+- **Not in scope** (deliberately — see the spec's non-goals): real-money wagering, payouts, AMMs, pricing, multiple fixtures/templates, production keeper decentralization.
+
+## License
+
+ISC
