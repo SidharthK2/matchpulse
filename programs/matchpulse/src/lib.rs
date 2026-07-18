@@ -123,6 +123,20 @@ pub mod matchpulse {
         market.outcome = OUTCOME_VOID;
         Ok(())
     }
+
+    /// Closes a Position PDA once its market is Settled or Void, returning
+    /// rent to the user who paid for it. Rent hygiene only — it does not
+    /// alter any market outcome, which is final before this can run.
+    pub fn close_position(_ctx: Context<ClosePosition>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Closes a Settled or Void market, returning rent to the authority.
+    /// Close all positions first: their PDA seeds include the market key,
+    /// and close_position needs the market account to verify finality.
+    pub fn close_market(_ctx: Context<CloseMarket>) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Accounts)]
@@ -181,6 +195,45 @@ pub struct SettleMarket<'info> {
         seeds = [MARKET_SEED, market.fixture_id.to_le_bytes().as_ref(), &[market.template_id]],
         bump = market.bump,
         has_one = authority @ ErrorCode::UnauthorizedAuthority
+    )]
+    pub market: Account<'info, Market>,
+}
+
+#[derive(Accounts)]
+pub struct ClosePosition<'info> {
+    pub authority: Signer<'info>,
+    #[account(
+        seeds = [MARKET_SEED, market.fixture_id.to_le_bytes().as_ref(), &[market.template_id]],
+        bump = market.bump,
+        has_one = authority @ ErrorCode::UnauthorizedAuthority,
+        constraint = market.status == STATUS_SETTLED || market.status == STATUS_VOID
+            @ ErrorCode::MarketStillActive
+    )]
+    pub market: Account<'info, Market>,
+    #[account(
+        mut,
+        seeds = [POSITION_SEED, market.key().as_ref(), position.user.as_ref()],
+        bump = position.bump,
+        close = user
+    )]
+    pub position: Account<'info, Position>,
+    /// CHECK: rent destination; constrained to the user recorded in the position.
+    #[account(mut, address = position.user)]
+    pub user: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct CloseMarket<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, market.fixture_id.to_le_bytes().as_ref(), &[market.template_id]],
+        bump = market.bump,
+        has_one = authority @ ErrorCode::UnauthorizedAuthority,
+        constraint = market.status == STATUS_SETTLED || market.status == STATUS_VOID
+            @ ErrorCode::MarketStillActive,
+        close = authority
     )]
     pub market: Account<'info, Market>,
 }
@@ -246,6 +299,8 @@ pub mod error {
         MarketNotLocked,
         #[msg("Market must be Open or Locked to be voided")]
         InvalidMarketStatus,
+        #[msg("Market must be Settled or Void before it can be closed")]
+        MarketStillActive,
         #[msg("Only the stored authority can perform this action")]
         UnauthorizedAuthority,
     }

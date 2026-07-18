@@ -360,4 +360,59 @@ describe("matchpulse", () => {
       SETTLEMENT_PROOF_HASH
     );
   });
+
+  it("closes positions and market after settlement, allowing re-creation", async () => {
+    for (const [position, user] of [
+      [positionAAddr, walletA.publicKey],
+      [positionBAddr, walletB.publicKey],
+    ] as const) {
+      await program.methods
+        .closePosition()
+        .accountsPartial({ authority, market: marketPdaAddr, position, user })
+        .rpc();
+      assert.isNull(
+        await provider.connection.getAccountInfo(position),
+        "position account should be closed"
+      );
+    }
+
+    await program.methods
+      .closeMarket()
+      .accountsPartial({ authority, market: marketPdaAddr })
+      .rpc();
+    assert.isNull(
+      await provider.connection.getAccountInfo(marketPdaAddr),
+      "market account should be closed"
+    );
+
+    // Same PDA can be re-initialized for a fresh run.
+    await program.methods
+      .createMarket(
+        FIXTURE_ID,
+        TEMPLATE_TOTAL_GOALS,
+        THRESHOLD,
+        false,
+        OPENING_SEQUENCE,
+        HALFTIME_P1_GOALS,
+        HALFTIME_P2_GOALS,
+        OPENING_PAYLOAD_HASH
+      )
+      .accountsPartial({ authority, market: marketPdaAddr })
+      .rpc();
+
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.equal(market.status, STATUS_OPEN, "re-created market is open");
+  });
+
+  it("rejects close_market while the market is still Open", async () => {
+    try {
+      await program.methods
+        .closeMarket()
+        .accountsPartial({ authority, market: marketPdaAddr })
+        .rpc();
+      assert.fail("expected MarketStillActive error");
+    } catch (err) {
+      assertAnchorErrorCode(err, "MarketStillActive");
+    }
+  });
 });

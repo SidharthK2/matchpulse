@@ -159,6 +159,52 @@ export class AnchorChainClient implements ChainClient {
     }
   }
 
+  /**
+   * A Market PDA is deterministic per (fixture, template), so re-running the
+   * demo against the same validator collides with the previous run's market.
+   * If a market already exists at the PDA and is Settled/Void, close its
+   * positions (rent back to the demo wallets) and then the market itself so
+   * create_market can re-init. A still-active (Open/Locked) market is never
+   * swept — that's a real conflict and surfaces as an error.
+   */
+  private async sweepFinishedMarket(
+    market: anchor.web3.PublicKey
+  ): Promise<void> {
+    const existing = await this.connection.getAccountInfo(market);
+    if (!existing) return;
+
+    for (const keypair of [this.walletA, this.walletB]) {
+      const position = positionPda(
+        this.program.programId,
+        market,
+        keypair.publicKey
+      );
+      const positionInfo = await this.connection.getAccountInfo(position);
+      if (!positionInfo) continue;
+      await this.program.methods
+        .closePosition()
+        .accountsPartial({
+          authority: this.authority.publicKey,
+          market,
+          position,
+          user: keypair.publicKey,
+        })
+        .rpc();
+    }
+
+    await this.program.methods
+      .closeMarket()
+      .accountsPartial({
+        authority: this.authority.publicKey,
+        market,
+      })
+      .rpc();
+    // eslint-disable-next-line no-console
+    console.log(
+      `AnchorChainClient: swept finished market ${market.toBase58()} from a previous run`
+    );
+  }
+
   private requireMarket(action: string): anchor.web3.PublicKey {
     if (!this.marketAddress) {
       throw new Error(
@@ -181,6 +227,7 @@ export class AnchorChainClient implements ChainClient {
 
     const fixtureIdBN = new BN(args.fixtureId);
     const market = marketPda(this.program.programId, fixtureIdBN);
+    await this.sweepFinishedMarket(market);
     const openingPayloadHash = hashToPayloadHashBytes(args.openingPayloadHash);
 
     const tx = await this.program.methods

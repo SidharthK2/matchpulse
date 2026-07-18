@@ -90,9 +90,24 @@ settle_market(outcome: u8, settlement_sequence: u64,
 
 void_market()
   signer: authority. Open|Locked -> Void. Sets outcome = 2.
+
+close_position()
+  signer: authority. Market must be Settled or Void. Closes the Position
+  PDA, rent back to the position's recorded user.
+
+close_market()
+  signer: authority. Market must be Settled or Void. Closes the Market
+  PDA, rent back to the authority. Close all positions first (their
+  seeds include the market key and close_position needs the market
+  account to verify finality).
 ```
 
-All transitions enforced; anything else rejects. No re-settlement.
+All transitions enforced; anything else rejects. No re-settlement. The
+close instructions are rent hygiene on finished markets only — they never
+alter an outcome, and they exist so a demo re-run against the same
+validator can re-init the deterministic Market PDA (AnchorChainClient
+sweeps a finished market before create_market; an Open/Locked market is
+never swept).
 
 ## 3. ChainClient interface (keeper ↔ chain)
 
