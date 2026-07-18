@@ -2,13 +2,13 @@
 
 > When the whistle blows for halftime, a market opens.
 
-MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana. Built for the Solana × TxODDS World Cup hackathon.
+MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana — the market opens itself, proves its own outcome, and pays the winner. Built for the Solana × TxODDS World Cup hackathon.
 
 ![MatchPulse demo — settled market](docs/assets/demo-settled.png)
 
 ## What it does
 
-Most prediction markets are created manually before a match and settled by an opaque operator. MatchPulse demonstrates that verified live sports data can drive the **complete market lifecycle** with no human in the loop:
+Most prediction markets are created manually before a match, settled by an opaque operator, and paid out on trust. MatchPulse demonstrates that verified live sports data can drive the **complete market lifecycle — including the money** — with no human in the loop:
 
 1. **Detect** — a deterministic rule watches TxLINE score updates; the halftime record of an eligible fixture fires the trigger.
 2. **Calibrate** — TxLINE StablePrice consensus odds pick the question: the total-goals line nearest 50% implied probability becomes the threshold `N` ("Will the match finish with at least N goals?"). If no totals market is available, a specified fallback (`halftimeTotal + 2`) kicks in — odds enhance the market, they never block it.
@@ -30,7 +30,7 @@ pnpm --dir app build      # build the UI once
 pnpm demo:local           # validator + deploy + demo server, all in one
 ```
 
-Open **http://localhost:8787**, press **Start**, and watch the replay: trigger fires at halftime, market opens with the odds-derived threshold, predict from wallets A and B, market locks at the second-half kickoff and settles from the final record. Re-running works — press Start again anytime.
+Open **http://localhost:8787**, press **Start**, and watch the replay: trigger fires at halftime, market opens with the odds-derived threshold, stake from wallets A and B (0.1 SOL each), market locks at the second-half kickoff, settles from the on-chain proof at the final record — then hit **Claim** on the winning wallet and watch it collect the 0.2 SOL pot. Re-running works — press Start again anytime; finished (or orphaned) markets are swept automatically.
 
 Other commands:
 
