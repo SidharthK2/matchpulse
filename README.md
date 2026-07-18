@@ -38,7 +38,7 @@ Other commands:
 pnpm demo:local:yes       # replay variant that settles YES (3-1 finish)
 pnpm demo:mock            # no validator needed: in-memory chain simulation
 pnpm smoke:engine         # off-chain engine smoke test
-anchor test --validator legacy   # on-chain program smoke tests (12)
+anchor test --validator legacy   # on-chain program smoke tests (18)
 pnpm check                # lint + typecheck + anchor tests
 ```
 
@@ -55,7 +55,7 @@ TxLINE payloads ──▶ adapter ──▶ normalized updates ──▶ keeper 
                                                   WS server :8787 ──▶ one-screen UI (app/)
 ```
 
-- **`programs/matchpulse/`** — the Anchor program. Market PDA (`["market", fixture_id_le, template_id]`) and Position PDA (`["position", market, user]`), instructions `create_market` / `predict` / `lock_market` / `settle_market` / `void_market`, plus `close_market` / `close_position` for rent hygiene on finished markets. Strict status machine: Open → Locked → Settled, with Void reachable from Open/Locked; no regression, no re-settlement.
+- **`programs/matchpulse/`** — the Anchor program. Market PDA (`["market", fixture_id_le, template_id]`) and Position PDA (`["position", market, user]`), instructions `create_market` / `predict` (stake escrow) / `lock_market` / `settle_market_with_proof` (oracle CPI) / `settle_market` (fallback) / `void_market` / `claim` (pot payout), plus `close_market` / `close_position` for rent hygiene on finished markets. Strict status machine: Open → Locked → Settled, with Void reachable from Open/Locked; no regression, no re-settlement.
 - **`src/`** — the off-chain engine: TxLINE adapter (the only module that knows raw payload shapes), replay driver with a halftime hold, deterministic trigger, threshold selection, keeper state machine, and the WebSocket demo server.
 - **`app/`** — one-screen Vite + React + Tailwind + shadcn/ui demo UI over a full-snapshot WebSocket protocol.
 - **`docs/MATCHPULSE_SPEC.md`** — the frozen product spec (scope authority). **`docs/CONTRACTS.md`** — the internal interface contracts between the three components.

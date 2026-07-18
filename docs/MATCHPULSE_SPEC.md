@@ -1,6 +1,6 @@
-# MatchPulse — Frozen MVP Specification (v1.1)
+# MatchPulse — Frozen MVP Specification (v1.3)
 
-> Status: FROZEN 2026-07-18 (v1.1). Changes require a deliberate amendment noted in the changelog at the bottom. Anything not in this document is out of scope.
+> Status: FROZEN 2026-07-18 (v1.3). Changes require a deliberate amendment noted in the changelog at the bottom. Anything not in this document is out of scope.
 
 ## Product definition
 
