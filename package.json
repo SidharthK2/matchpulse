@@ -1,0 +1,27 @@
+{
+  "name": "matchpulse",
+  "license": "ISC",
+  "scripts": {
+    "lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
+    "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check",
+    "build:program": "anchor build",
+    "test:program": "anchor test --validator legacy",
+    "txodds:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/inspect-match-update.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.txodds.json",
+    "check": "pnpm lint && pnpm typecheck && anchor test --validator legacy"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.1.2"
+  },
+  "devDependencies": {
+    "@types/bn.js": "^5.1.0",
+    "@types/chai": "^4.3.0",
+    "@types/mocha": "^9.0.0",
+    "@types/node": "^26.1.1",
+    "chai": "^4.3.4",
+    "mocha": "^9.0.3",
+    "prettier": "^2.6.2",
+    "ts-mocha": "^10.0.0",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "_comment": "Hand-written MOCK fixture in our own internal shape. This is NOT a TxODDS payload and does not reflect their schema. Replace once official hackathon docs are available.",
+  "matchId": "mock-wc-2026-final",
+  "sequence": 42,
+  "observedAt": "2026-07-18T12:00:00Z",
+  "state": "provisional",
+  "score": { "home": 2, "away": 1 }
+}
