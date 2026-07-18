@@ -7,10 +7,10 @@
     "build:program": "anchor build",
     "test:program": "anchor test --validator legacy",
     "txodds:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/inspect-match-update.ts",
-    "demo:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/server/server.ts",
+    "demo:mock": "MATCHPULSE_FIXTURE=mock node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/server/server.ts",
     "demo:local": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
-    "demo:local:yes": "MATCHPULSE_MOCK_VARIANT=yes node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
-    "smoke:engine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine.smoke.ts",
+    "demo:local:yes": "MATCHPULSE_FIXTURE=mock MATCHPULSE_MOCK_VARIANT=yes node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
+    "smoke:engine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine.smoke.ts && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine-captured.smoke.ts",
     "typecheck": "tsc --noEmit -p tsconfig.txodds.json",
     "check": "pnpm lint && pnpm typecheck && anchor test --validator legacy"
   },

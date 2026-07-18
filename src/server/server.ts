@@ -23,6 +23,13 @@ const PORT = 8787;
 const here = dirname(fileURLToPath(import.meta.url));
 const appDistDir = join(here, "..", "..", "app", "dist");
 
+// MATCHPULSE_FIXTURE selects the replay/odds source: "captured" (default —
+// the real TxLINE France v Spain fixture under fixtures/captured/) or
+// "mock" (fixtures/mock-replay*.json + fixtures/mock-odds.json, per
+// CONTRACTS.md section 5). `pnpm demo:mock` sets this to "mock" explicitly;
+// `pnpm demo:local` relies on this default.
+const fixtureSource: "mock" | "captured" =
+  process.env.MATCHPULSE_FIXTURE === "mock" ? "mock" : "captured";
 const mockVariant =
   process.env.MATCHPULSE_MOCK_VARIANT === "yes" ? "yes" : "default";
 const paceMs = Number(process.env.MATCHPULSE_PACE_MS ?? 500);
@@ -40,6 +47,7 @@ const session = new Session({
   chainClientFactory,
   chainMode,
   cluster: chainMode === "anchor" ? cluster : undefined,
+  fixtureSource,
   mockVariant,
   paceMs,
   htHoldMs,
@@ -93,8 +101,9 @@ function handleCommand(command: ClientCommand): void {
 
 httpServer.listen(PORT, () => {
   // eslint-disable-next-line no-console
+  const variantSuffix = fixtureSource === "mock" ? `, mock variant "${mockVariant}"` : "";
   console.log(
-    `MatchPulse demo server (${chainMode} mode, mock variant "${mockVariant}") listening on http://localhost:${PORT}`
+    `MatchPulse demo server (${chainMode} mode, fixture "${fixtureSource}"${variantSuffix}) listening on http://localhost:${PORT}`
   );
   // eslint-disable-next-line no-console
   console.log(`WebSocket endpoint: ws://localhost:${PORT}/ws`);

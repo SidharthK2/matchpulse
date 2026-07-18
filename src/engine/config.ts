@@ -9,6 +9,7 @@
  */
 export const ELIGIBLE_FIXTURE_IDS: ReadonlySet<string> = new Set([
   "60019900021", // fixtures/mock-replay.json / mock-replay-yes.json
+  "18237038", // fixtures/captured/ (real TxLINE fixture, France v Spain)
 ]);
 
 export function isFixtureEligible(fixtureId: string): boolean {

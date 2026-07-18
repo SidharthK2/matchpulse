@@ -4,22 +4,45 @@ import {
   loadMockReplay,
   type MockReplayVariant,
 } from "../txodds/mock.ts";
+import { loadCapturedOdds, loadCapturedReplay } from "../txodds/captured.ts";
 import { ReplayDriver } from "../engine/replay.ts";
 import { Keeper } from "../keeper/keeper.ts";
 import type { ChainClient } from "../chain/types.ts";
-import type { ScoreUpdate } from "../txodds/types.ts";
+import type { OddsObservation, ScoreUpdate } from "../txodds/types.ts";
 import type { DemoState } from "./types.ts";
+
+/** Which fixture source feeds the replay/odds — CONTRACTS.md section 5 (mock) vs. the real captured TxLINE fixture. */
+export type FixtureSource = "mock" | "captured";
 
 export interface SessionOptions {
   /** Factory so each start() gets a fresh ChainClient (memory mode: one market per run). */
   chainClientFactory: () => ChainClient;
   chainMode: "memory" | "anchor";
   cluster?: string;
+  /** Defaults to "captured" — the real TxLINE demo fixture (France v Spain). */
+  fixtureSource?: FixtureSource;
   mockVariant?: MockReplayVariant;
   /** Milliseconds between emitted replay updates. */
   paceMs?: number;
   /** How long the replay holds at HT after the keeper has reacted, before auto-resuming. */
   htHoldMs?: number;
+}
+
+interface LoadedFixture {
+  fixtureId: string;
+  participant1: string;
+  participant2: string;
+  updates: ScoreUpdate[];
+}
+
+function loadReplay(options: SessionOptions): LoadedFixture {
+  return options.fixtureSource === "mock"
+    ? loadMockReplay(options.mockVariant)
+    : loadCapturedReplay();
+}
+
+function loadOdds(options: SessionOptions): OddsObservation[] {
+  return options.fixtureSource === "mock" ? loadMockOdds() : loadCapturedOdds();
 }
 
 /**
@@ -46,19 +69,17 @@ export class Session extends EventEmitter {
     super();
     this.options = options;
 
-    const { fixtureId, participant1, participant2 } = loadMockReplay(
-      options.mockVariant
-    );
+    const { fixtureId, participant1, participant2 } = loadReplay(options);
     this.fixture = { fixtureId, participant1, participant2 };
 
     this.chain = options.chainClientFactory();
-    this.keeper = new Keeper(this.chain, loadMockOdds());
+    this.keeper = new Keeper(this.chain, loadOdds(options));
     this.replay = this.buildReplayDriver();
     this.wireReplay();
   }
 
   private buildReplayDriver(): ReplayDriver {
-    const { updates } = loadMockReplay(this.options.mockVariant);
+    const { updates } = loadReplay(this.options);
     return new ReplayDriver(updates, {
       paceMs: this.options.paceMs,
       pauseAtPhase: "HT",
@@ -99,7 +120,7 @@ export class Session extends EventEmitter {
     this.replay.stop();
     this.replay.removeAllListeners();
     this.chain = this.options.chainClientFactory();
-    this.keeper = new Keeper(this.chain, loadMockOdds());
+    this.keeper = new Keeper(this.chain, loadOdds(this.options));
     this.latestUpdate = undefined;
     this.replay = this.buildReplayDriver();
     this.wireReplay();
