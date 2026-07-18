@@ -9,3 +9,4 @@ test-ledger
 .keys/
 .env
 .env.local
+app/dist/
