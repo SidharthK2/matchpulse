@@ -24,7 +24,8 @@ console.log(`participants : ${participant1} vs ${participant2}`);
 console.log(`updates      : ${updates.length}`);
 for (const u of updates) {
   console.log(
-    `  seq ${u.sequence} | ${u.phase.padEnd(10)} | ${u.participant1Goals}-${u.participant2Goals
+    `  seq ${u.sequence} | ${u.phase.padEnd(10)} | ${u.participant1Goals}-${
+      u.participant2Goals
     } | ${u.action.padEnd(16)} | sha256:${u.rawPayloadHash.slice(0, 12)}...`
   );
 }
@@ -33,7 +34,8 @@ const first = updates[0];
 if (first) {
   const bytes = hashToPayloadHashBytes(first.rawPayloadHash);
   console.log(
-    `first record payload_hash[32] : [${bytes.slice(0, 4).join(", ")}, ...] (${bytes.length
+    `first record payload_hash[32] : [${bytes.slice(0, 4).join(", ")}, ...] (${
+      bytes.length
     } bytes)`
   );
 }
@@ -46,7 +48,8 @@ if (odds.length === 0) {
 } else {
   for (const o of odds) {
     console.log(
-      `  line ${o.totalsLine} | over ${o.overImpliedPct}% / under ${o.underImpliedPct
+      `  line ${o.totalsLine} | over ${o.overImpliedPct}% / under ${
+        o.underImpliedPct
       }% | |over-50| = ${Math.abs(o.overImpliedPct - 50).toFixed(1)}`
     );
   }

@@ -96,7 +96,7 @@ async function main(): Promise<void> {
   const fixtureIdArg = process.argv[2] ?? process.env.TXLINE_FIXTURE_ID;
   if (!fixtureIdArg) {
     throw new Error(
-      "Provide a fixture id: `node scripts/txline/capture.ts <fixtureId>` or set TXLINE_FIXTURE_ID in .env",
+      "Provide a fixture id: `node scripts/txline/capture.ts <fixtureId>` or set TXLINE_FIXTURE_ID in .env"
     );
   }
 
@@ -105,7 +105,9 @@ async function main(): Promise<void> {
 
   mkdirSync(outDir, { recursive: true });
 
-  console.log(`[capture] fixture ${fixtureIdArg}: fetching historical score replay...`);
+  console.log(
+    `[capture] fixture ${fixtureIdArg}: fetching historical score replay...`
+  );
   const replayPath = `/scores/historical/${fixtureIdArg}`;
   const replayText = await txlineGetRaw(config, replayPath, jwtRef);
   const scoreReplay = parseSseFrames(replayText);
@@ -115,13 +117,19 @@ async function main(): Promise<void> {
   }
 
   const htRecord = scoreReplay.find((r) => r.Action === "halftime_finalised");
-  const finalRecord = scoreReplay.find((r) => r.Action === "game_finalised" && r.StatusId === 100);
+  const finalRecord = scoreReplay.find(
+    (r) => r.Action === "game_finalised" && r.StatusId === 100
+  );
 
   if (!finalRecord) {
-    console.warn(`[capture] WARNING: no game_finalised(StatusId=100) record found for fixture ${fixtureIdArg}`);
+    console.warn(
+      `[capture] WARNING: no game_finalised(StatusId=100) record found for fixture ${fixtureIdArg}`
+    );
   }
   if (!htRecord) {
-    console.warn(`[capture] WARNING: no halftime_finalised record found for fixture ${fixtureIdArg}`);
+    console.warn(
+      `[capture] WARNING: no halftime_finalised record found for fixture ${fixtureIdArg}`
+    );
   }
 
   writeFileSync(
@@ -137,10 +145,12 @@ async function main(): Promise<void> {
         gameFinalisedSeq: finalRecord?.Seq ?? null,
       },
       records: scoreReplay,
-    }),
+    })
   );
   console.log(
-    `[capture] wrote score-replay.json (${scoreReplay.length} records; HT seq=${htRecord?.Seq ?? "none"}, final seq=${finalRecord?.Seq ?? "none"})`,
+    `[capture] wrote score-replay.json (${scoreReplay.length} records; HT seq=${
+      htRecord?.Seq ?? "none"
+    }, final seq=${finalRecord?.Seq ?? "none"})`
   );
 
   // Fixture metadata via the fixture validation endpoint, anchored at the
@@ -171,13 +181,17 @@ async function main(): Promise<void> {
   if (htRecord) {
     const oddsPath = `/odds/snapshot/${fixtureIdArg}?asOf=${htRecord.Ts}`;
     try {
-      const oddsResponse = JSON.parse(await txlineGetRaw(config, oddsPath, jwtRef)) as Array<{
+      const oddsResponse = JSON.parse(
+        await txlineGetRaw(config, oddsPath, jwtRef)
+      ) as Array<{
         SuperOddsType?: string;
       }>;
       const superOddsTypes = Array.isArray(oddsResponse)
         ? [...new Set(oddsResponse.map((o) => o.SuperOddsType))]
         : [];
-      const hasTotalsMarket = superOddsTypes.includes("OVERUNDER_PARTICIPANT_GOALS");
+      const hasTotalsMarket = superOddsTypes.includes(
+        "OVERUNDER_PARTICIPANT_GOALS"
+      );
       oddsResult = {
         _provenance: {
           endpoint: `GET ${config.apiBaseUrl}${oddsPath}`,
@@ -186,7 +200,11 @@ async function main(): Promise<void> {
           requestedAsOfIso: new Date(htRecord.Ts).toISOString(),
           finding: hasTotalsMarket
             ? `Historical odds replay via asOf IS available for this fixture. ${oddsResponse.length} market records returned near halftime, including an OVERUNDER_PARTICIPANT_GOALS (totals) market — the real SuperOddsType name for a totals market (the spec/mock fixtures assumed "TOTALS_FULL_MATCH", which does not appear in real payloads).`
-            : `Historical odds replay via asOf returned ${oddsResponse?.length ?? 0} records for this fixture, but no OVERUNDER_PARTICIPANT_GOALS (totals) market was present among SuperOddsType values: ${JSON.stringify(superOddsTypes)}. Falling back to threshold-fallback mode is required for this fixture.`,
+            : `Historical odds replay via asOf returned ${
+                oddsResponse?.length ?? 0
+              } records for this fixture, but no OVERUNDER_PARTICIPANT_GOALS (totals) market was present among SuperOddsType values: ${JSON.stringify(
+                superOddsTypes
+              )}. Falling back to threshold-fallback mode is required for this fixture.`,
           superOddsTypesSeen: superOddsTypes,
         },
         response: oddsResponse,
@@ -202,7 +220,10 @@ async function main(): Promise<void> {
     }
   } else {
     oddsResult = {
-      _provenance: { finding: "No halftime_finalised record found; cannot request an as-of-HT odds snapshot." },
+      _provenance: {
+        finding:
+          "No halftime_finalised record found; cannot request an as-of-HT odds snapshot.",
+      },
     };
   }
   writeFileSync(join(outDir, "odds.json"), pretty(oddsResult));
@@ -214,7 +235,9 @@ async function main(): Promise<void> {
   if (finalRecord) {
     const proofPath = `/scores/stat-validation?fixtureId=${fixtureIdArg}&seq=${finalRecord.Seq}&statKeys=1,2`;
     try {
-      const validation = JSON.parse(await txlineGetRaw(config, proofPath, jwtRef));
+      const validation = JSON.parse(
+        await txlineGetRaw(config, proofPath, jwtRef)
+      );
       proofs = {
         _provenance: {
           endpoint: `GET ${config.apiBaseUrl}${proofPath}`,
@@ -225,17 +248,30 @@ async function main(): Promise<void> {
         response: validation,
       };
     } catch (err) {
-      proofs = { _capture_error: String(err), finalRecordSeq: finalRecord.Seq, endpoint: proofPath };
-      console.warn(`[capture] stat-validation proof fetch failed: ${String(err)}`);
+      proofs = {
+        _capture_error: String(err),
+        finalRecordSeq: finalRecord.Seq,
+        endpoint: proofPath,
+      };
+      console.warn(
+        `[capture] stat-validation proof fetch failed: ${String(err)}`
+      );
     }
   } else {
-    proofs = { _provenance: { finding: "No game_finalised record found; cannot capture a final-total proof." } };
+    proofs = {
+      _provenance: {
+        finding:
+          "No game_finalised record found; cannot capture a final-total proof.",
+      },
+    };
   }
   writeFileSync(join(outDir, "proofs.json"), pretty(proofs));
   console.log(`[capture] wrote proofs.json`);
 
   console.log(
-    `[capture] done. HT record seq=${htRecord?.Seq ?? "none"}, final record seq=${finalRecord?.Seq ?? "none"}`,
+    `[capture] done. HT record seq=${
+      htRecord?.Seq ?? "none"
+    }, final record seq=${finalRecord?.Seq ?? "none"}`
   );
 }
 

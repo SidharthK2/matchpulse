@@ -100,7 +100,10 @@ describe("matchpulse", () => {
         pubkey,
         10 * anchor.web3.LAMPORTS_PER_SOL
       );
-      await provider.connection.confirmTransaction({ signature: sig, ...latest });
+      await provider.connection.confirmTransaction({
+        signature: sig,
+        ...latest,
+      });
     }
   });
 
@@ -165,7 +168,10 @@ describe("matchpulse", () => {
     assert.equal(market.halftimeParticipant2Goals, HALFTIME_P2_GOALS);
     assert.ok(market.openedAt.toNumber() > 0);
     assert.equal(market.lockedAt.toNumber(), 0);
-    assert.deepEqual(Array.from(market.openingPayloadHash), OPENING_PAYLOAD_HASH);
+    assert.deepEqual(
+      Array.from(market.openingPayloadHash),
+      OPENING_PAYLOAD_HASH
+    );
     assert.equal(market.bump, marketBump);
   });
 

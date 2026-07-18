@@ -30,9 +30,12 @@ export function loadAuthConfigFromEnv(): TxlineAuthConfig {
   const guestJwtUrl = process.env.TXLINE_GUEST_JWT_URL;
   const apiToken = process.env.TXLINE_API_TOKEN;
 
-  if (!apiBaseUrl) throw new Error("TXLINE_API_BASE_URL is not set (see .env.example)");
-  if (!guestJwtUrl) throw new Error("TXLINE_GUEST_JWT_URL is not set (see .env.example)");
-  if (!apiToken) throw new Error("TXLINE_API_TOKEN is not set (see .env.example)");
+  if (!apiBaseUrl)
+    throw new Error("TXLINE_API_BASE_URL is not set (see .env.example)");
+  if (!guestJwtUrl)
+    throw new Error("TXLINE_GUEST_JWT_URL is not set (see .env.example)");
+  if (!apiToken)
+    throw new Error("TXLINE_API_TOKEN is not set (see .env.example)");
 
   return { apiBaseUrl, guestJwtUrl, apiToken };
 }
@@ -41,7 +44,9 @@ export function loadAuthConfigFromEnv(): TxlineAuthConfig {
 export async function fetchGuestJwt(guestJwtUrl: string): Promise<string> {
   const res = await fetch(guestJwtUrl, { method: "POST" });
   if (!res.ok) {
-    throw new Error(`guest JWT request failed: ${res.status} ${await res.text()}`);
+    throw new Error(
+      `guest JWT request failed: ${res.status} ${await res.text()}`
+    );
   }
   const body = (await res.json()) as { token: string };
   return body.token;
@@ -62,7 +67,7 @@ export async function fetchGuestJwt(guestJwtUrl: string): Promise<string> {
 export async function txlineGetRaw(
   config: TxlineAuthConfig,
   path: string,
-  jwtRef: { current: string },
+  jwtRef: { current: string }
 ): Promise<string> {
   const url = `${config.apiBaseUrl}${path}`;
 

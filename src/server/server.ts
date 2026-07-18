@@ -101,7 +101,8 @@ function handleCommand(command: ClientCommand): void {
 
 httpServer.listen(PORT, () => {
   // eslint-disable-next-line no-console
-  const variantSuffix = fixtureSource === "mock" ? `, mock variant "${mockVariant}"` : "";
+  const variantSuffix =
+    fixtureSource === "mock" ? `, mock variant "${mockVariant}"` : "";
   console.log(
     `MatchPulse demo server (${chainMode} mode, fixture "${fixtureSource}"${variantSuffix}) listening on http://localhost:${PORT}`
   );

@@ -61,7 +61,8 @@ export const initialMockState: DemoState = {
     { at: "2026-07-18T14:10:00Z", message: "Halftime reached (1-1)." },
     {
       at: "2026-07-18T14:10:01Z",
-      message: "Trigger fired at sequence 30. Threshold N=4 (odds-derived, line 3.5).",
+      message:
+        "Trigger fired at sequence 30. Threshold N=4 (odds-derived, line 3.5).",
     },
     {
       at: "2026-07-18T14:10:02Z",
@@ -73,7 +74,10 @@ export const initialMockState: DemoState = {
       at: "2026-07-18T14:12:00Z",
       message: "Second-half kickoff. Market locked.",
     },
-    { at: "2026-07-18T14:20:00Z", message: "Final score 2-1. Match finalised." },
+    {
+      at: "2026-07-18T14:20:00Z",
+      message: "Final score 2-1. Match finalised.",
+    },
     {
       at: "2026-07-18T14:20:05Z",
       message: "TxLINE proof validated. Outcome NO.",
@@ -111,7 +115,9 @@ export function applyMockCommand(
   if (cmd.type === "predict") {
     if (!state.market || state.market.status !== "open") return state;
     if (state.positions.some((p) => p.wallet === cmd.wallet)) return state;
-    const fakeAddr = `MockPos${cmd.wallet}${Math.random().toString(36).slice(2, 10)}`;
+    const fakeAddr = `MockPos${cmd.wallet}${Math.random()
+      .toString(36)
+      .slice(2, 10)}`;
     const fakeTx = `MockTx${Math.random().toString(36).slice(2, 12)}`;
     return {
       ...state,

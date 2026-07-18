@@ -26,7 +26,8 @@ import { Keeper } from "../keeper/keeper.ts";
 import { InMemoryChainClient } from "../chain/memory.ts";
 
 async function main(): Promise<void> {
-  const { fixtureId, participant1, participant2, updates } = loadCapturedReplay();
+  const { fixtureId, participant1, participant2, updates } =
+    loadCapturedReplay();
   const odds = loadCapturedOdds();
 
   assert.equal(
@@ -79,8 +80,16 @@ async function main(): Promise<void> {
   assert.ok(state.market, "market should have been created");
   assert.ok(state.threshold, "threshold should have been selected");
   assert.equal(state.openingSequence, 478, "market should open at Seq=478");
-  assert.equal(state.halftimeParticipant1Goals, 0, "real halftime score is France 0");
-  assert.equal(state.halftimeParticipant2Goals, 1, "real halftime score is Spain 1");
+  assert.equal(
+    state.halftimeParticipant1Goals,
+    0,
+    "real halftime score is France 0"
+  );
+  assert.equal(
+    state.halftimeParticipant2Goals,
+    1,
+    "real halftime score is Spain 1"
+  );
 
   // --- Threshold derived from the real captured odds ---
   // fixtures/captured/odds.json's OVERUNDER_PARTICIPANT_GOALS lines at

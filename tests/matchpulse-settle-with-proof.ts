@@ -96,15 +96,19 @@ function buildPayload() {
         minTimestamp: new BN(r.summary.updateStats.minTimestamp),
         maxTimestamp: new BN(r.summary.updateStats.maxTimestamp),
       },
-      eventsSubTreeRoot: Array.from(r.summary.eventStatsSubTreeRoot as number[]),
+      eventsSubTreeRoot: Array.from(
+        r.summary.eventStatsSubTreeRoot as number[]
+      ),
     },
     fixtureProof: mapProof(r.subTreeProof),
     mainTreeProof: mapProof(r.mainTreeProof),
     eventStatRoot: Array.from(r.eventStatRoot as number[]),
-    stats: r.statsToProve.map((stat: { key: number; value: number; period: number }, i: number) => ({
-      stat: { key: stat.key, value: stat.value, period: stat.period },
-      statProof: mapProof(r.statProofs[i]),
-    })),
+    stats: r.statsToProve.map(
+      (stat: { key: number; value: number; period: number }, i: number) => ({
+        stat: { key: stat.key, value: stat.value, period: stat.period },
+        statProof: mapProof(r.statProofs[i]),
+      })
+    ),
   };
 }
 
@@ -176,7 +180,11 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
       .rpc();
 
     const market = await program.account.market.fetch(marketPdaAddr);
-    assert.equal(market.status, STATUS_LOCKED, "market must be Locked before proof settlement");
+    assert.equal(
+      market.status,
+      STATUS_LOCKED,
+      "market must be Locked before proof settlement"
+    );
   });
 
   it("rejects a tampered proof (flipped byte in a stat proof hash)", async () => {
@@ -202,12 +210,18 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
       // eslint-disable-next-line no-console
       console.log(
         "[tampered proof] rejected as expected:",
-        err instanceof AnchorError ? err.error.errorCode.code : errorText(err).slice(0, 300)
+        err instanceof AnchorError
+          ? err.error.errorCode.code
+          : errorText(err).slice(0, 300)
       );
     }
 
     const market = await program.account.market.fetch(marketPdaAddr);
-    assert.equal(market.status, STATUS_LOCKED, "market must remain Locked after a rejected proof");
+    assert.equal(
+      market.status,
+      STATUS_LOCKED,
+      "market must remain Locked after a rejected proof"
+    );
   });
 
   it("rejects settling YES with the real proof (final total 2 does not exceed threshold-1=2) — records observed oracle semantics", async () => {
@@ -222,9 +236,14 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
         })
         .preInstructions([computeBudgetIx])
         .rpc();
-      assert.fail("expected settling YES with this proof to fail (2 goals does not exceed 2)");
+      assert.fail(
+        "expected settling YES with this proof to fail (2 goals does not exceed 2)"
+      );
     } catch (err) {
-      if (err instanceof AnchorError && err.error.errorCode.code === "InvalidProof") {
+      if (
+        err instanceof AnchorError &&
+        err.error.errorCode.code === "InvalidProof"
+      ) {
         // eslint-disable-next-line no-console
         console.log(
           "[YES settlement] OBSERVED SEMANTICS: validate_stat_v2 returned `false` " +
@@ -242,7 +261,11 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
     }
 
     const market = await program.account.market.fetch(marketPdaAddr);
-    assert.equal(market.status, STATUS_LOCKED, "market must remain Locked after a rejected YES settlement");
+    assert.equal(
+      market.status,
+      STATUS_LOCKED,
+      "market must remain Locked after a rejected YES settlement"
+    );
   });
 
   it("settles NO with the real proof (final total 2 < threshold 3)", async () => {

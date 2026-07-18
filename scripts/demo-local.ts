@@ -32,11 +32,7 @@ const TXORACLE_DAILY_SCORES_ROOTS_PDA =
 const VALIDATOR_TIMEOUT_MS = 60_000;
 const DEPLOY_MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
 const DEPLOY_AIRDROP_LAMPORTS = 20 * anchor.web3.LAMPORTS_PER_SOL;
-const authorityKeyPath = join(
-  process.cwd(),
-  ".keys",
-  "hackathon-devnet.json"
-);
+const authorityKeyPath = join(process.cwd(), ".keys", "hackathon-devnet.json");
 
 const solanaBin = `${process.env.HOME}/.local/share/solana/install/active_release/bin`;
 const pathWithSolana = `${solanaBin}:${process.env.PATH ?? ""}`;
@@ -70,7 +66,9 @@ async function waitForValidator(timeoutMs: number): Promise<void> {
 
 function startValidator(): void {
   console.log(
-    "No validator found at " + RPC_URL + " — starting solana-test-validator (reset, quiet, background, " +
+    "No validator found at " +
+      RPC_URL +
+      " — starting solana-test-validator (reset, quiet, background, " +
       "cloning txoracle + its daily_scores_merkle_roots PDA from devnet)..."
   );
   const child = spawn(

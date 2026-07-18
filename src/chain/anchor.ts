@@ -281,9 +281,7 @@ export class AnchorChainClient implements ChainClient {
 
   private requireMarket(action: string): anchor.web3.PublicKey {
     if (!this.marketAddress) {
-      throw new Error(
-        `AnchorChainClient: cannot ${action}, no market exists`
-      );
+      throw new Error(`AnchorChainClient: cannot ${action}, no market exists`);
     }
     return this.marketAddress;
   }
@@ -420,9 +418,10 @@ export class AnchorChainClient implements ChainClient {
     const payload = buildStatValidationInputFromTxLineProof(args.proof);
     const dailyScoresMerkleRoots = dailyScoresMerkleRootsPda(args.proof.ts);
 
-    const computeBudgetIx = anchor.web3.ComputeBudgetProgram.setComputeUnitLimit(
-      { units: 1_400_000 }
-    );
+    const computeBudgetIx =
+      anchor.web3.ComputeBudgetProgram.setComputeUnitLimit({
+        units: 1_400_000,
+      });
 
     const tx = await this.program.methods
       .settleMarketWithProof(outcomeValue, payload)

@@ -64,7 +64,10 @@ export function loadCapturedReplay(): {
   participant2: string;
   updates: ScoreUpdate[];
 } {
-  const metaJson = readFileSync(join(fixturesDir(), "fixture-meta.json"), "utf8");
+  const metaJson = readFileSync(
+    join(fixturesDir(), "fixture-meta.json"),
+    "utf8"
+  );
   const meta = JSON.parse(metaJson) as CapturedFixtureMetaFile;
   // summary.fixtureId is the plain (unpacked) fixture id — snapshot.FixtureId
   // is the packed value described in README point 8 and is NOT what we want
@@ -73,7 +76,10 @@ export function loadCapturedReplay(): {
   const participant1 = meta.response.snapshot.Participant1;
   const participant2 = meta.response.snapshot.Participant2;
 
-  const replayJson = readFileSync(join(fixturesDir(), "score-replay.json"), "utf8");
+  const replayJson = readFileSync(
+    join(fixturesDir(), "score-replay.json"),
+    "utf8"
+  );
   const replay = JSON.parse(replayJson) as CapturedReplayFile;
   const records = replay.records;
 
@@ -84,7 +90,12 @@ export function loadCapturedReplay(): {
   // phases/goal-counts on the kept records.
   const carry = initialCapturedScoreCarryState();
   const allUpdates: ScoreUpdate[] = records.map((record) =>
-    normalizeCapturedScoreUpdate(fixtureId, record, JSON.stringify(record), carry)
+    normalizeCapturedScoreUpdate(
+      fixtureId,
+      record,
+      JSON.stringify(record),
+      carry
+    )
   );
 
   const keepIndices = selectDownsampleIndices(records, allUpdates);
@@ -157,7 +168,9 @@ function selectDownsampleIndices(
 
   const fillerCount = Math.max(0, DOWNSAMPLE_TARGET_TOTAL - mustKeep.size);
   const step =
-    fillerCount > 0 ? Math.max(1, Math.floor(records.length / fillerCount)) : records.length;
+    fillerCount > 0
+      ? Math.max(1, Math.floor(records.length / fillerCount))
+      : records.length;
 
   const keep = new Set(mustKeep);
   for (let i = 0; i < records.length; i += step) keep.add(i);

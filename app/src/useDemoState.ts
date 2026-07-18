@@ -41,10 +41,7 @@ export function useDemoState(): DemoConnection {
 
     function scheduleReconnect() {
       if (cancelled || mockRef.current) return;
-      const delay = Math.min(
-        1000 * 2 ** attemptRef.current,
-        MAX_BACKOFF_MS
-      );
+      const delay = Math.min(1000 * 2 ** attemptRef.current, MAX_BACKOFF_MS);
       attemptRef.current += 1;
       timer = setTimeout(connect, delay);
     }

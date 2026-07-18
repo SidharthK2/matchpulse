@@ -2,8 +2,8 @@
   "name": "matchpulse",
   "license": "ISC",
   "scripts": {
-    "lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
-    "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check",
+    "lint:fix": "prettier \"*/**/*{.js,.ts}\" -w",
+    "lint": "prettier \"*/**/*{.js,.ts}\" --check",
     "build:program": "anchor build",
     "test:program": "anchor test --validator legacy",
     "txodds:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/inspect-match-update.ts",
