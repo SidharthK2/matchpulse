@@ -1,0 +1,331 @@
+{
+  "_provenance": {
+    "endpoint": "GET https://txline-dev.txodds.com/api/odds/snapshot/18237038?asOf=1784058876702",
+    "capturedAt": "2026-07-18T15:17:07.544Z",
+    "requestedAsOfTs": 1784058876702,
+    "requestedAsOfIso": "2026-07-14T19:54:36.702Z",
+    "finding": "Historical odds replay via asOf IS available for this fixture. 13 market records returned near halftime, including an OVERUNDER_PARTICIPANT_GOALS (totals) market — the real SuperOddsType name for a totals market (the spec/mock fixtures assumed \"TOTALS_FULL_MATCH\", which does not appear in real payloads).",
+    "superOddsTypesSeen": [
+      "1X2_PARTICIPANT_RESULT",
+      "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "OVERUNDER_PARTICIPANT_GOALS"
+    ]
+  },
+  "response": [
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786876:00003:000120-10021-stab",
+      "Ts": 1784058868798,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "1X2_PARTICIPANT_RESULT",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": null,
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "draw",
+        "part2"
+      ],
+      "Prices": [
+        5672,
+        3607,
+        1830
+      ],
+      "Pct": [
+        "17.630",
+        "27.724",
+        "54.645"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786886:00003:000241-10021-stab",
+      "Ts": 1784058874647,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=0",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        1513,
+        2948
+      ],
+      "Pct": [
+        "66.094",
+        "33.921"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786820:00003:000536-10021-stab",
+      "Ts": 1784058837992,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=-0.25",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        1876,
+        2142
+      ],
+      "Pct": [
+        "NA",
+        "NA"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786803:00003:000657-10021-stab",
+      "Ts": 1784058828843,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=0.25",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        1384,
+        3604
+      ],
+      "Pct": [
+        "NA",
+        "NA"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786866:00003:000055-10021-stab",
+      "Ts": 1784058863784,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=-0.5",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        2251,
+        1800
+      ],
+      "Pct": [
+        "44.425",
+        "55.556"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786803:00003:000658-10021-stab",
+      "Ts": 1784058828843,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=0.5",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        1302,
+        4313
+      ],
+      "Pct": [
+        "76.805",
+        "23.186"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786820:00003:000535-10021-stab",
+      "Ts": 1784058837992,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=-0.75",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        2777,
+        1563
+      ],
+      "Pct": [
+        "NA",
+        "NA"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786819:00003:000491-10021-stab",
+      "Ts": 1784058837487,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "ASIANHANDICAP_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=-1",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "part1",
+        "part2"
+      ],
+      "Prices": [
+        4156,
+        1317
+      ],
+      "Pct": [
+        "24.062",
+        "75.930"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786877:00003:000230-10021-stab",
+      "Ts": 1784058869465,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "OVERUNDER_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=2",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "over",
+        "under"
+      ],
+      "Prices": [
+        1293,
+        4414
+      ],
+      "Pct": [
+        "77.340",
+        "22.655"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786886:00003:000242-10021-stab",
+      "Ts": 1784058874647,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "OVERUNDER_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=2.25",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "over",
+        "under"
+      ],
+      "Prices": [
+        1586,
+        2707
+      ],
+      "Pct": [
+        "NA",
+        "NA"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786886:00003:000243-10021-stab",
+      "Ts": 1784058874647,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "OVERUNDER_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=2.5",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "over",
+        "under"
+      ],
+      "Prices": [
+        1854,
+        2171
+      ],
+      "Pct": [
+        "53.937",
+        "46.062"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786886:00003:000244-10021-stab",
+      "Ts": 1784058874647,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "OVERUNDER_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=2.75",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "over",
+        "under"
+      ],
+      "Prices": [
+        2161,
+        1862
+      ],
+      "Pct": [
+        "NA",
+        "NA"
+      ]
+    },
+    {
+      "FixtureId": 18237038,
+      "MessageId": "1837786886:00003:000245-10021-stab",
+      "Ts": 1784058874647,
+      "Bookmaker": "TXLineStablePriceDemargined",
+      "BookmakerId": 10021,
+      "SuperOddsType": "OVERUNDER_PARTICIPANT_GOALS",
+      "GameState": null,
+      "InRunning": true,
+      "MarketParameters": "line=3",
+      "MarketPeriod": null,
+      "PriceNames": [
+        "over",
+        "under"
+      ],
+      "Prices": [
+        2787,
+        1559
+      ],
+      "Pct": [
+        "35.881",
+        "64.144"
+      ]
+    }
+  ]
+}
