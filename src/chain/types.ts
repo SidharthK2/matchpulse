@@ -7,6 +7,35 @@
  * build) would implement it against the deployed program.
  */
 
+/**
+ * Raw shape of TxLINE's `GET /scores/stat-validation` response (captured
+ * verbatim in fixtures/captured/proofs.json — see its README). Pure data,
+ * shared by the anchor client (which transforms it into the on-chain
+ * StatValidationInput) and the keeper (which passes it through opaquely).
+ */
+export interface TxLineProofNode {
+  hash: number[];
+  isRightSibling: boolean;
+}
+
+export interface TxLineStatValidationResponse {
+  ts: number;
+  statsToProve: Array<{ key: number; value: number; period: number }>;
+  eventStatRoot: number[];
+  summary: {
+    fixtureId: number;
+    updateStats: {
+      updateCount: number;
+      minTimestamp: number;
+      maxTimestamp: number;
+    };
+    eventStatsSubTreeRoot: number[];
+  };
+  statProofs: TxLineProofNode[][];
+  subTreeProof: TxLineProofNode[];
+  mainTreeProof: TxLineProofNode[];
+}
+
 export interface ChainMarket {
   address: string; // base58
   status: "open" | "locked" | "settled" | "void";
@@ -33,6 +62,16 @@ export interface ChainClient {
     outcome: "YES" | "NO";
     settlementSequence: number;
     settlementProofHash: string;
+  }): Promise<{ tx: string }>;
+  /**
+   * Trustless settlement: prove the claimed outcome on-chain via txoracle's
+   * validate_stat_v2 (CPI). Optional — clients that can't (or shouldn't)
+   * prove fall back to settleMarket, and the keeper labels the settlement
+   * accordingly. The memory client simulates it.
+   */
+  settleMarketWithProof?(args: {
+    outcome: "YES" | "NO";
+    proof: TxLineStatValidationResponse;
   }): Promise<{ tx: string }>;
   voidMarket(): Promise<{ tx: string }>;
   getMarket(): Promise<ChainMarket | null>;

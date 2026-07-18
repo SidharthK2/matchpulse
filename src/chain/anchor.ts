@@ -5,7 +5,13 @@ import * as anchor from "@anchor-lang/core";
 import { BN, Program } from "@anchor-lang/core";
 import type { Idl } from "@anchor-lang/core";
 import { hashToPayloadHashBytes } from "../txodds/adapter.ts";
-import type { ChainClient, ChainMarket } from "./types.ts";
+import type {
+  ChainClient,
+  ChainMarket,
+  TxLineProofNode,
+  TxLineStatValidationResponse,
+} from "./types.ts";
+export type { TxLineProofNode, TxLineStatValidationResponse } from "./types.ts";
 
 /**
  * ChainClient implementation against the deployed matchpulse program
@@ -21,6 +27,13 @@ import type { ChainClient, ChainMarket } from "./types.ts";
 
 const RPC_URL = "http://localhost:8899";
 const TEMPLATE_TOTAL_GOALS = 1;
+
+// TxODDS' txoracle program (devnet) — see docs/MATCHPULSE_SPEC.md's "TxLINE
+// proof target" / Anchor.toml's [test.validator] section for provenance.
+const TXORACLE_PROGRAM_ID = new anchor.web3.PublicKey(
+  "6pW64gN1s2uqjHkn1unFeEjAwJkPGHoppGvS715wyP2J"
+);
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const STATUS_OPEN = 0;
 const STATUS_LOCKED = 1;
@@ -93,6 +106,67 @@ function statusToString(status: number): ChainMarket["status"] {
     default:
       throw new Error(`AnchorChainClient: unknown market status ${status}`);
   }
+}
+
+function mapTxLineProof(proof: TxLineProofNode[]) {
+  return proof.map((node) => ({
+    hash: Array.from(node.hash),
+    isRightSibling: node.isRightSibling,
+  }));
+}
+
+/**
+ * Transforms a captured/fetched TxLINE `stat-validation` response into the
+ * on-chain `StatValidationInput` shape `settle_market_with_proof` expects
+ * (matches txoracle's IDL type of the same name — see
+ * `programs/matchpulse/idls/txoracle.json` and
+ * `programs/matchpulse/src/lib.rs`'s `settle_market_with_proof`). Exported
+ * so the keeper/server orchestrator can build this once TxLINE's proof
+ * fetch is wired up there; this module does not call TxLINE itself.
+ */
+export function buildStatValidationInputFromTxLineProof(
+  response: TxLineStatValidationResponse
+) {
+  return {
+    ts: new BN(response.ts),
+    fixtureSummary: {
+      fixtureId: new BN(response.summary.fixtureId),
+      updateStats: {
+        updateCount: response.summary.updateStats.updateCount,
+        minTimestamp: new BN(response.summary.updateStats.minTimestamp),
+        maxTimestamp: new BN(response.summary.updateStats.maxTimestamp),
+      },
+      eventsSubTreeRoot: Array.from(response.summary.eventStatsSubTreeRoot),
+    },
+    fixtureProof: mapTxLineProof(response.subTreeProof),
+    mainTreeProof: mapTxLineProof(response.mainTreeProof),
+    eventStatRoot: Array.from(response.eventStatRoot),
+    stats: response.statsToProve.map((stat, i) => ({
+      stat: { key: stat.key, value: stat.value, period: stat.period },
+      statProof: mapTxLineProof(response.statProofs[i]),
+    })),
+  };
+}
+
+/**
+ * Derives txoracle's `daily_scores_merkle_roots` PDA covering a given
+ * TxLINE batch timestamp (seeds `["daily_scores_roots", epoch_day_le_u16]`
+ * under the txoracle program id — derived per
+ * `tx-on-chain`'s `examples/devnet/scripts/subscription_scores_v3c.ts` and
+ * confirmed against a real devnet account in
+ * `Anchor.toml`'s `[test.validator]` section).
+ */
+export function dailyScoresMerkleRootsPda(
+  batchTimestampMs: number
+): anchor.web3.PublicKey {
+  const epochDay = Math.floor(batchTimestampMs / MS_PER_DAY);
+  const epochDayBuf = Buffer.alloc(2);
+  epochDayBuf.writeUInt16LE(epochDay, 0);
+  const [pda] = anchor.web3.PublicKey.findProgramAddressSync(
+    [Buffer.from("daily_scores_roots"), epochDayBuf],
+    TXORACLE_PROGRAM_ID
+  );
+  return pda;
 }
 
 function outcomeToString(outcome: number): "YES" | "NO" | "VOID" {
@@ -318,6 +392,47 @@ export class AnchorChainClient implements ChainClient {
         authority: this.authority.publicKey,
         market,
       })
+      .rpc();
+    this.txs = { ...this.txs, settle: tx };
+    return { tx };
+  }
+
+  /**
+   * Trustless settlement path (not part of `ChainClient` and not wired into
+   * the keeper/server — the orchestrator integrates this after review; see
+   * MATCHPULSE_SPEC.md's "TxLINE proof target"). Settles the market
+   * permissionlessly by CPI-proving the claimed `outcome` against TxLINE's
+   * on-chain daily score root, via `settle_market_with_proof`. `proof` is
+   * the raw `GET /scores/stat-validation` response shape (see
+   * `TxLineStatValidationResponse` above / fixtures/captured/proofs.json);
+   * this method transforms it with `buildStatValidationInputFromTxLineProof`
+   * and derives the `daily_scores_merkle_roots` account from `proof.ts`.
+   *
+   * Requires a high compute-unit budget (Merkle proof verification): a
+   * `setComputeUnitLimit` pre-instruction is always attached.
+   */
+  async settleMarketWithProof(args: {
+    outcome: "YES" | "NO";
+    proof: TxLineStatValidationResponse;
+  }): Promise<{ tx: string }> {
+    const market = this.requireMarket("settleMarketWithProof");
+    const outcomeValue = args.outcome === "YES" ? OUTCOME_YES : OUTCOME_NO;
+    const payload = buildStatValidationInputFromTxLineProof(args.proof);
+    const dailyScoresMerkleRoots = dailyScoresMerkleRootsPda(args.proof.ts);
+
+    const computeBudgetIx = anchor.web3.ComputeBudgetProgram.setComputeUnitLimit(
+      { units: 1_400_000 }
+    );
+
+    const tx = await this.program.methods
+      .settleMarketWithProof(outcomeValue, payload)
+      .accountsPartial({
+        settler: this.authority.publicKey,
+        market,
+        txoracleProgram: TXORACLE_PROGRAM_ID,
+        dailyScoresMerkleRoots,
+      })
+      .preInstructions([computeBudgetIx])
       .rpc();
     this.txs = { ...this.txs, settle: tx };
     return { tx };

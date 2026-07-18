@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OddsObservation, ScoreUpdate } from "./types.ts";
+import type { TxLineStatValidationResponse } from "../chain/types.ts";
 import {
   initialCapturedScoreCarryState,
   normalizeCapturedOddsObservations,
@@ -163,4 +164,27 @@ function selectDownsampleIndices(
   keep.add(records.length - 1);
 
   return [...keep].sort((a, b) => a - b);
+}
+
+interface CapturedProofsFile {
+  _provenance: unknown;
+  response: TxLineStatValidationResponse;
+}
+
+/**
+ * Loads the captured stat-validation proof (goal stat keys 1/2 at the
+ * game_finalised record) for trustless settlement via the txoracle
+ * validate_stat_v2 CPI. Returns undefined if the proofs file is absent so
+ * callers can fall back to keeper-submitted settlement.
+ */
+export function loadCapturedProof(): TxLineStatValidationResponse | undefined {
+  const path = join(fixturesDir(), "proofs.json");
+  let rawJson: string;
+  try {
+    rawJson = readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+  const file = JSON.parse(rawJson) as CapturedProofsFile;
+  return file.response;
 }

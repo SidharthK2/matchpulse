@@ -17,6 +17,18 @@ import * as anchor from "@anchor-lang/core";
 
 const RPC_URL = "http://localhost:8899";
 const PROGRAM_ID = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f";
+// TxODDS' txoracle program (devnet) + the daily_scores_merkle_roots PDA
+// covering fixture 18237038 (France v Spain, seq 1026, epoch_day 20648).
+// See Anchor.toml's [test.validator] comments and
+// docs/MATCHPULSE_SPEC.md's "TxLINE proof target" for how the PDA address
+// was derived (seeds ["daily_scores_roots", epoch_day LE u16] under the
+// txoracle program id, per tx-on-chain's examples/devnet/scripts).
+// Cloned live from devnet on every fresh validator start (never dumped to
+// a committed .so — regenerate by just restarting the validator, which
+// re-clones both automatically).
+const TXORACLE_PROGRAM_ID = "6pW64gN1s2uqjHkn1unFeEjAwJkPGHoppGvS715wyP2J";
+const TXORACLE_DAILY_SCORES_ROOTS_PDA =
+  "FDU3RVD6u95iLNdVrTNpars2dM8XLyf1doNThPjY7ypm";
 const VALIDATOR_TIMEOUT_MS = 60_000;
 const DEPLOY_MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
 const DEPLOY_AIRDROP_LAMPORTS = 20 * anchor.web3.LAMPORTS_PER_SOL;
@@ -58,14 +70,28 @@ async function waitForValidator(timeoutMs: number): Promise<void> {
 
 function startValidator(): void {
   console.log(
-    "No validator found at " + RPC_URL + " — starting solana-test-validator (reset, quiet, background)..."
+    "No validator found at " + RPC_URL + " — starting solana-test-validator (reset, quiet, background, " +
+      "cloning txoracle + its daily_scores_merkle_roots PDA from devnet)..."
   );
-  const child = spawn("solana-test-validator", ["--reset", "--quiet"], {
-    cwd: process.cwd(),
-    env: envWithSolana,
-    detached: true,
-    stdio: "ignore",
-  });
+  const child = spawn(
+    "solana-test-validator",
+    [
+      "--reset",
+      "--quiet",
+      "--url",
+      "devnet",
+      "--clone-upgradeable-program",
+      TXORACLE_PROGRAM_ID,
+      "--clone",
+      TXORACLE_DAILY_SCORES_ROOTS_PDA,
+    ],
+    {
+      cwd: process.cwd(),
+      env: envWithSolana,
+      detached: true,
+      stdio: "ignore",
+    }
+  );
   child.unref();
 }
 

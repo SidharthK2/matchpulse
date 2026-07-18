@@ -4,7 +4,12 @@ import {
   loadMockReplay,
   type MockReplayVariant,
 } from "../txodds/mock.ts";
-import { loadCapturedOdds, loadCapturedReplay } from "../txodds/captured.ts";
+import {
+  loadCapturedOdds,
+  loadCapturedProof,
+  loadCapturedReplay,
+} from "../txodds/captured.ts";
+import type { TxLineStatValidationResponse } from "../chain/types.ts";
 import { ReplayDriver } from "../engine/replay.ts";
 import { Keeper } from "../keeper/keeper.ts";
 import type { ChainClient } from "../chain/types.ts";
@@ -45,6 +50,14 @@ function loadOdds(options: SessionOptions): OddsObservation[] {
   return options.fixtureSource === "mock" ? loadMockOdds() : loadCapturedOdds();
 }
 
+function loadProof(
+  options: SessionOptions
+): TxLineStatValidationResponse | undefined {
+  // Only the captured fixture has a real TxLINE proof; mock mode settles
+  // via the keeper-submitted fallback path.
+  return options.fixtureSource === "mock" ? undefined : loadCapturedProof();
+}
+
 /**
  * Orchestrates one demo run: replay -> keeper -> chain client, per
  * CONTRACTS.md section 4. Wraps the pieces the engine/keeper/chain modules
@@ -73,7 +86,7 @@ export class Session extends EventEmitter {
     this.fixture = { fixtureId, participant1, participant2 };
 
     this.chain = options.chainClientFactory();
-    this.keeper = new Keeper(this.chain, loadOdds(options));
+    this.keeper = new Keeper(this.chain, loadOdds(options), loadProof(options));
     this.replay = this.buildReplayDriver();
     this.wireReplay();
   }
@@ -120,7 +133,11 @@ export class Session extends EventEmitter {
     this.replay.stop();
     this.replay.removeAllListeners();
     this.chain = this.options.chainClientFactory();
-    this.keeper = new Keeper(this.chain, loadOdds(this.options));
+    this.keeper = new Keeper(
+      this.chain,
+      loadOdds(this.options),
+      loadProof(this.options)
+    );
     this.latestUpdate = undefined;
     this.replay = this.buildReplayDriver();
     this.wireReplay();

@@ -1,4 +1,8 @@
-import type { ChainClient, ChainMarket } from "./types.ts";
+import type {
+  ChainClient,
+  ChainMarket,
+  TxLineStatValidationResponse,
+} from "./types.ts";
 
 /**
  * In-memory ChainClient implementation used by engine smoke tests and mock
@@ -115,6 +119,31 @@ export class InMemoryChainClient implements ChainClient {
       );
     }
     const tx = this.nextId("tx-settle");
+    this.market = {
+      ...market,
+      status: "settled",
+      outcome: args.outcome,
+      txs: { ...market.txs, settle: tx },
+    };
+    return { tx };
+  }
+
+  /**
+   * Simulated proof settlement: memory mode has no oracle to CPI into, so
+   * this only mimics the real client's shape (same transition rules as
+   * settleMarket, distinct tx prefix so the timeline shows which path ran).
+   */
+  async settleMarketWithProof(args: {
+    outcome: "YES" | "NO";
+    proof: TxLineStatValidationResponse;
+  }): Promise<{ tx: string }> {
+    const market = this.requireMarket("settleMarketWithProof");
+    if (market.status !== "locked") {
+      throw new Error(
+        `InMemoryChainClient: cannot settle, market status is "${market.status}" (expected "locked")`
+      );
+    }
+    const tx = this.nextId("tx-settle-proof-simulated");
     this.market = {
       ...market,
       status: "settled",

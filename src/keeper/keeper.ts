@@ -5,7 +5,11 @@ import {
   selectThreshold,
   type ThresholdSelection,
 } from "../engine/threshold.ts";
-import type { ChainClient, ChainMarket } from "../chain/types.ts";
+import type {
+  ChainClient,
+  ChainMarket,
+  TxLineStatValidationResponse,
+} from "../chain/types.ts";
 
 export interface TimelineEvent {
   at: string;
@@ -67,12 +71,18 @@ function initialState(): KeeperState {
 export class Keeper extends EventEmitter {
   private readonly chain: ChainClient;
   private readonly oddsObservations: OddsObservation[];
+  private readonly settlementProof: TxLineStatValidationResponse | undefined;
   private state: KeeperState = initialState();
 
-  constructor(chain: ChainClient, oddsObservations: OddsObservation[]) {
+  constructor(
+    chain: ChainClient,
+    oddsObservations: OddsObservation[],
+    settlementProof?: TxLineStatValidationResponse
+  ) {
     super();
     this.chain = chain;
     this.oddsObservations = oddsObservations;
+    this.settlementProof = settlementProof;
   }
 
   getState(): KeeperState {
@@ -220,11 +230,31 @@ export class Keeper extends EventEmitter {
       `Final record received (sequence ${update.sequence}): total ${finalTotal} vs N=${n} -> ${outcome}`
     );
 
-    const { tx } = await this.chain.settleMarket({
-      outcome,
-      settlementSequence: update.sequence,
-      settlementProofHash: update.rawPayloadHash,
-    });
+    // Prefer trustless settlement: prove the outcome on-chain via txoracle's
+    // validate_stat_v2 CPI when we hold a proof and the chain client supports
+    // it. No silent fallback — if the proof path fails, guarded() surfaces it
+    // in the timeline rather than quietly settling on keeper authority.
+    const proofPath =
+      this.settlementProof !== undefined &&
+      this.chain.settleMarketWithProof !== undefined;
+
+    let tx: string;
+    let verificationSummary: string;
+    if (proofPath) {
+      ({ tx } = await this.chain.settleMarketWithProof!({
+        outcome,
+        proof: this.settlementProof!,
+      }));
+      verificationSummary = `txoracle validate_stat_v2 CPI proved goal stats (keys 1,2) against Solana-anchored root: total ${finalTotal} vs threshold ${n} -> ${outcome}`;
+      this.log("Settled via on-chain TxLINE proof (validate_stat_v2 CPI)");
+    } else {
+      ({ tx } = await this.chain.settleMarket({
+        outcome,
+        settlementSequence: update.sequence,
+        settlementProofHash: update.rawPayloadHash,
+      }));
+      verificationSummary = `TxLINE final total ${finalTotal} vs threshold ${n} -> ${outcome} (keeper-submitted outcome; no on-chain proof for this fixture)`;
+    }
 
     const market = this.state.market!;
     this.state.market = {
@@ -235,7 +265,7 @@ export class Keeper extends EventEmitter {
     };
     this.state.verification = {
       validated: true,
-      summary: `TxLINE final total ${finalTotal} validated against threshold ${n} -> ${outcome}`,
+      summary: verificationSummary,
       tx,
     };
     this.state.winners = this.computeWinners(outcome);

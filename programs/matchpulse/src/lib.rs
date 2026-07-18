@@ -10,6 +10,16 @@ use anchor_lang::prelude::*;
 
 declare_id!("68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f");
 
+// Typed CPI into TxODDS' txoracle program (see
+// `programs/matchpulse/idls/txoracle.json`, copied verbatim from
+// `github.com/txodds/tx-on-chain`'s `examples/devnet/idl/txoracle.json`).
+// `declare_program!` generates `txoracle::{cpi, types, program, ID, ...}`
+// from that IDL at build time (searches `idls/` in ancestors of
+// `CARGO_MANIFEST_DIR`) — no manual CPI/discriminator plumbing needed.
+// This path worked cleanly against anchor-lang 1.1.2; no manual-CPI
+// fallback was required.
+declare_program!(txoracle);
+
 #[program]
 pub mod matchpulse {
     use super::*;
@@ -109,6 +119,111 @@ pub mod matchpulse {
         Ok(())
     }
 
+    /// Moves a Locked market to Settled by proving the claimed outcome
+    /// directly against TxLINE's on-chain daily score root, via CPI into
+    /// txoracle's `validate_stat_v2` (see docs/MATCHPULSE_SPEC.md's "TxLINE
+    /// proof target"). Permissionless: any signer may submit a valid proof
+    /// (it is its own authorization); the signer only pays fees, and is not
+    /// checked against `market.authority`.
+    ///
+    /// The `NDimensionalStrategy` is never caller-supplied: this handler
+    /// always constructs `stat[0] + stat[1] { GreaterThan (threshold - 1) }`
+    /// for outcome == Yes, or `{ LessThan threshold }` for outcome == No,
+    /// from `market.threshold`. Only the Merkle proof payload comes from the
+    /// caller. The handler also pins `payload.fixture_summary.fixture_id` to
+    /// `market.fixture_id` and the two proven stat keys to `1`
+    /// (participant 1 goals) / `2` (participant 2 goals) at `period == 100`
+    /// (full match) — otherwise a caller could settle this market with an
+    /// unrelated (but validly-proven) fixture/stat.
+    ///
+    /// `validate_stat_v2` is declared to return `bool` rather than reverting
+    /// on a false predicate (confirmed empirically: see
+    /// `tests/matchpulse_settle_with_proof.ts`, which settles the same real
+    /// proof as both NO — succeeds — and YES — fails via `InvalidProof`
+    /// without a CPI panic/revert). Both semantics are handled regardless:
+    /// a `false` return is rejected by the `require!` below, and if the
+    /// oracle ever changed to revert-on-false instead, `invoke_signed`'s
+    /// `Err` would already propagate out of this instruction via `?`.
+    ///
+    /// `settlement_sequence` is set from `payload.ts` (the batch timestamp
+    /// TxLINE proves the stats under) — `StatValidationInput` carries no
+    /// separate TxLINE record `Seq` field, so this is the closest
+    /// deterministic value available in the proof itself.
+    /// `settlement_proof_hash` is the SHA-256 digest of the Borsh-serialized
+    /// `payload` (deterministic and byte-exact for a given proof).
+    pub fn settle_market_with_proof(
+        ctx: Context<SettleMarketWithProof>,
+        outcome: u8,
+        payload: txoracle::types::StatValidationInput,
+    ) -> Result<()> {
+        require!(outcome <= 1, ErrorCode::InvalidOutcome);
+
+        let market = &ctx.accounts.market;
+        require!(market.status == STATUS_LOCKED, ErrorCode::MarketNotLocked);
+        require!(
+            payload.fixture_summary.fixture_id == market.fixture_id,
+            ErrorCode::ProofFixtureMismatch
+        );
+        require!(payload.stats.len() == 2, ErrorCode::ProofStatShapeMismatch);
+        require!(
+            payload.stats[0].stat.key == 1
+                && payload.stats[0].stat.period == 100
+                && payload.stats[1].stat.key == 2
+                && payload.stats[1].stat.period == 100,
+            ErrorCode::ProofStatShapeMismatch
+        );
+
+        let threshold = market.threshold as i32;
+        let predicate = if outcome == OUTCOME_YES {
+            txoracle::types::StatPredicate::Binary {
+                index_a: 0,
+                index_b: 1,
+                op: txoracle::types::BinaryExpression::Add,
+                predicate: txoracle::types::TraderPredicate {
+                    threshold: threshold - 1,
+                    comparison: txoracle::types::Comparison::GreaterThan,
+                },
+            }
+        } else {
+            txoracle::types::StatPredicate::Binary {
+                index_a: 0,
+                index_b: 1,
+                op: txoracle::types::BinaryExpression::Add,
+                predicate: txoracle::types::TraderPredicate {
+                    threshold,
+                    comparison: txoracle::types::Comparison::LessThan,
+                },
+            }
+        };
+        let strategy = txoracle::types::NDimensionalStrategy {
+            geometric_targets: vec![],
+            distance_predicate: None,
+            discrete_predicates: vec![predicate],
+        };
+
+        let settlement_sequence = payload.ts as u64;
+        let mut hash_input = Vec::with_capacity(512);
+        AnchorSerialize::serialize(&payload, &mut hash_input)
+            .map_err(|_| error!(ErrorCode::ProofStatShapeMismatch))?;
+        let settlement_proof_hash = solana_sha256_hasher::hash(&hash_input).to_bytes();
+
+        let cpi_program_id = ctx.accounts.txoracle_program.key();
+        let cpi_accounts = txoracle::cpi::accounts::ValidateStatV2 {
+            daily_scores_merkle_roots: ctx.accounts.daily_scores_merkle_roots.to_account_info(),
+        };
+        let is_valid =
+            txoracle::cpi::validate_stat_v2(CpiContext::new(cpi_program_id, cpi_accounts), payload, strategy)?
+                .get();
+        require!(is_valid, ErrorCode::InvalidProof);
+
+        let market = &mut ctx.accounts.market;
+        market.status = STATUS_SETTLED;
+        market.outcome = outcome;
+        market.settlement_sequence = settlement_sequence;
+        market.settlement_proof_hash = settlement_proof_hash;
+        Ok(())
+    }
+
     /// Voids an Open or Locked market (explicit failure conditions only,
     /// e.g. an abandoned fixture). Sets outcome = Void. No status
     /// regression: a Settled or already-Void market cannot be voided.
@@ -200,6 +315,30 @@ pub struct SettleMarket<'info> {
 }
 
 #[derive(Accounts)]
+pub struct SettleMarketWithProof<'info> {
+    /// Any signer; fee payer only. A valid TxLINE proof is the sole
+    /// authorization for this instruction, so there is no `has_one`
+    /// authority check here (unlike `SettleMarket`).
+    pub settler: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, market.fixture_id.to_le_bytes().as_ref(), &[market.template_id]],
+        bump = market.bump
+    )]
+    pub market: Account<'info, Market>,
+    pub txoracle_program: Program<'info, txoracle::program::Txoracle>,
+    /// CHECK: TxODDS' `daily_scores_merkle_roots` PDA
+    /// (seeds `["daily_scores_roots", epoch_day_le_u16]` under the
+    /// txoracle program — see docs/MATCHPULSE_SPEC.md / capture notes).
+    /// Its discriminator, owner, and PDA derivation are all verified inside
+    /// txoracle's own `validate_stat_v2` handler (it returns `InvalidPda` /
+    /// `AccountDiscriminatorMismatch` / `InvalidOwner` otherwise); this
+    /// program does not re-derive the seeds itself since the exact epoch
+    /// windowing is txoracle-internal.
+    pub daily_scores_merkle_roots: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
 pub struct ClosePosition<'info> {
     pub authority: Signer<'info>,
     #[account(
@@ -277,6 +416,8 @@ pub mod constants {
     #[constant]
     pub const OUTCOME_NO: u8 = 0;
     #[constant]
+    pub const OUTCOME_YES: u8 = 1;
+    #[constant]
     pub const OUTCOME_VOID: u8 = 2;
 }
 
@@ -303,6 +444,12 @@ pub mod error {
         MarketStillActive,
         #[msg("Only the stored authority can perform this action")]
         UnauthorizedAuthority,
+        #[msg("txoracle validate_stat_v2 rejected the supplied proof/predicate")]
+        InvalidProof,
+        #[msg("proof payload fixture_id does not match this market's fixture_id")]
+        ProofFixtureMismatch,
+        #[msg("proof payload must prove exactly stat keys 1 and 2 at period 100")]
+        ProofStatShapeMismatch,
     }
 }
 

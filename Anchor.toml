@@ -16,3 +16,29 @@ wallet = "~/repos/solana/matchpulse/.keys/hackathon-devnet.json"
 test = "pnpm exec ts-mocha -p ./tsconfig.json -t 1000000 \"tests/**/*.ts\""
 
 [hooks]
+
+# Feeds `anchor test --validator legacy` a local solana-test-validator that
+# already has TxODDS' txoracle program and the daily_scores_merkle_roots PDA
+# covering fixture 18237038 (France v Spain, seq 1026, epoch_day 20648)
+# cloned from devnet, so settle_market_with_proof's CPI into
+# validate_stat_v2 has something real to validate against. Both entries are
+# just `address = "..."`; `anchor test` translates a `clone` entry into
+# `--clone-upgradeable-program` when the address is an executable program
+# and into `--clone` for a plain account (confirmed against the installed
+# anchor-cli 1.1.2 binary's embedded strings — there is no separate
+# `--bpf-program` genesis entry needed here since we clone the program live
+# rather than committing a dumped `.so`).
+[test.validator]
+url = "https://api.devnet.solana.com"
+
+# txoracle program (devnet), from tx-on-chain's examples/devnet/idl/txoracle.json.
+[[test.validator.clone]]
+address = "6pW64gN1s2uqjHkn1unFeEjAwJkPGHoppGvS715wyP2J"
+
+# daily_scores_merkle_roots PDA for epoch_day 20648 (seeds
+# ["daily_scores_roots", epoch_day as LE u16] under the txoracle program id
+# above) — derived per tx-on-chain's examples/devnet/scripts/subscription_scores_v3c.ts
+# and confirmed present on devnet (owner == txoracle program id) via
+# `solana account FDU3RVD6u95iLNdVrTNpars2dM8XLyf1doNThPjY7ypm --url devnet`.
+[[test.validator.clone]]
+address = "FDU3RVD6u95iLNdVrTNpars2dM8XLyf1doNThPjY7ypm"

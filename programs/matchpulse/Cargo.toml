@@ -22,6 +22,11 @@ custom-panic = []
 
 [dependencies]
 anchor-lang = "1.1.2"
+# Used only to compute settlement_proof_hash (SHA-256 of the Borsh-serialized
+# proof payload) in settle_market_with_proof; anchor-lang 1.1.2 does not
+# re-export a hash module (it moved to Solana's split crates). Version
+# pinned to what Cargo.lock already resolved transitively.
+solana-sha256-hasher = "3.1.0"
 
 
 [lints.rust]
