@@ -1,39 +1,40 @@
-# MatchPulse — Frozen MVP Specification (v1)
+# MatchPulse — Frozen MVP Specification (v1.1)
 
-> Status: FROZEN 2026-07-18. Changes require a deliberate v1.x amendment noted in the changelog at the bottom. Anything not in this document is out of scope.
+> Status: FROZEN 2026-07-18 (v1.1). Changes require a deliberate amendment noted in the changelog at the bottom. Anything not in this document is out of scope.
 
 ## Product definition
 
-MatchPulse watches live football score updates from TxLINE. When a match enters a predefined high-tension state, it automatically opens a short-lived binary prediction market on Solana. Users predict whether another goal will be scored, and the market settles from a cryptographically validated TxLINE final score.
+MatchPulse watches live football data from TxLINE. At halftime of an eligible fixture, it automatically opens a binary total-goals prediction market on Solana, with the goal threshold selected from TxLINE consensus odds. Users predict whether the match will reach the threshold, and the market settles from a cryptographically validated TxLINE final score.
 
 ## One-line pitch
 
-MatchPulse turns tense second-half football moments into automatically created, verifiably settled micro-markets on Solana.
+MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana.
 
 ## Memorable line
 
-When the match tightens, a market opens.
+When the whistle blows for halftime, a market opens.
 
 ## Problem
 
-Existing prediction markets are generally created manually before a match and settled through an opaque operator or generic oracle. They do not react automatically to meaningful live-match states.
+Existing prediction markets are generally created manually before a match and settled through an opaque operator or generic oracle. They do not react automatically to live match state, and their questions are not calibrated to be genuinely uncertain.
 
 MatchPulse demonstrates that verified live sports data can drive the complete market lifecycle:
 
-1. Detect an opportunity.
-2. Create the market.
-3. Accept predictions.
-4. Lock the market.
-5. Verify the final match data.
-6. Settle transparently.
+1. Detect the moment (halftime of an eligible fixture).
+2. Calibrate the question (odds-selected threshold nearest 50%).
+3. Create the market.
+4. Accept predictions.
+5. Lock the market.
+6. Verify the final match data.
+7. Settle transparently.
 
 ## MVP market
 
 Exactly one template is supported:
 
-> Will another goal be scored before the match is finalized?
+> Will the match finish with at least `N` goals?
 
-Outcomes:
+`N` is fixed at market creation and immutable. Outcomes:
 
 - `YES`
 - `NO`
@@ -45,9 +46,7 @@ No other market templates are part of the MVP.
 
 A market is created on the first TxLINE score update satisfying every condition:
 
-- The match is in the second half: phase `H2`.
-- At least one goal has already been scored.
-- The score difference is zero or one.
+- The match has reached halftime: phase `HT`.
 - The update sequence is newer than every previously processed sequence.
 - No market has previously been created for this fixture.
 - The fixture is explicitly configured as eligible for the demo.
@@ -55,59 +54,72 @@ A market is created on the first TxLINE score update satisfying every condition:
 In pseudocode:
 
 ```text
-phase == H2
-AND totalGoals >= 1
-AND abs(participant1Goals - participant2Goals) <= 1
+phase == HT
 AND sequence > lastProcessedSequence
 AND marketDoesNotExist(fixtureId)
+AND fixtureIsEligible(fixtureId)
 ```
 
-"Interesting" therefore has one objective meaning: a second-half match with at least one goal that remains tied or separated by one goal.
+## Threshold selection
+
+At trigger time the keeper selects `N`:
+
+```text
+if the captured odds data for this fixture contains a full-match
+total-goals (over/under) market at halftime:
+    take the totals line L whose over/under implied probabilities are
+    nearest to 50% (StablePrice consensus, de-margined)
+    N = ceil(L)            # line 3.5 -> "at least 4 goals"
+    odds_derived = true
+else:
+    N = halftimeTotal + 2  # fallback: two more goals
+    odds_derived = false
+```
+
+Odds **enhance** the trigger; they are never a hard dependency. If halftime odds are missing, unreplayable, or lack a totals market, the fallback threshold is used and the demo proceeds unchanged. The UI labels which mode produced `N`.
+
+`N` must satisfy `N > halftimeTotal` (otherwise the outcome would already be determined); if the odds-derived line violates this, fall back.
 
 ## Market timing
 
-- The market opens immediately when the trigger fires.
-- The prediction window lasts 20 seconds.
-- The opening score and opening TxLINE sequence are immutable.
+- The market opens immediately when the halftime trigger fires.
+- The threshold `N`, halftime score, and opening TxLINE sequence are immutable.
 - Each wallet may submit exactly one prediction.
 - A prediction cannot be changed.
-- Once the deadline passes, the market can be locked.
-- No positions are accepted after locking.
+- The keeper locks the market on the first processed update with phase `H2` (second-half kickoff). No positions are accepted after locking.
+- In replay, halftime pacing is under our control, so the prediction window is as long as the demo needs. A live deployment would need a guaranteed minimum window; that is out of scope.
 
-For the MVP, the keeper is trusted to submit the opening score promptly. This is not presented as MEV-safe production infrastructure.
+For the MVP, the keeper is trusted to create and lock markets promptly. This is not presented as MEV-safe production infrastructure.
 
 ## Settlement rule
 
 Let:
 
 ```text
-openingTotal = openingParticipant1Goals + openingParticipant2Goals
-finalTotal   = finalParticipant1Goals + finalParticipant2Goals
+finalTotal = finalParticipant1Goals + finalParticipant2Goals
 ```
 
 Then:
 
 ```text
-YES  if finalTotal > openingTotal
-NO   if finalTotal == openingTotal
-VOID if finalTotal < openingTotal
-     or the fixture is abandoned/cancelled
+YES  if finalTotal >= N
+NO   if finalTotal <  N
+VOID if the fixture is abandoned/cancelled
      or a valid final TxLINE proof cannot be obtained
 ```
 
-A final record must represent `game_finalised`. The first MVP supports one completed group-stage fixture, avoiding extra-time and penalty-shootout ambiguity.
+A final record must represent `game_finalised` (`statusId = 100`, `period = 100`). The application still inspects the specific phase/status to distinguish a settleable finish from abandonment. The first MVP supports one completed group-stage fixture, avoiding extra-time and penalty-shootout ambiguity.
 
 ## TxLINE's indispensable role
 
-TxLINE is used for all three critical stages:
+TxLINE is used for all four critical stages:
 
 1. Historical replay or live score updates drive the UI.
-2. TxLINE phase, team-goal totals, fixture ID, and sequence drive deterministic market creation.
-3. TxLINE's Solana-anchored proof validates the final goal total used for settlement.
+2. TxLINE phase, fixture ID, and sequence drive deterministic market creation.
+3. TxLINE StablePrice consensus odds calibrate the market threshold.
+4. TxLINE's Solana-anchored proof validates the final goal total used for settlement.
 
-The market cannot be created or credibly settled without TxLINE data.
-
-Odds are deliberately excluded from v1. They can improve future opportunity scoring, but they are not necessary for the first complete product and must not become decorative sponsor integration.
+The market cannot be created, calibrated, or credibly settled without TxLINE data. Odds are load-bearing (they select the question), not decorative — with a specified degradation path when absent.
 
 ## On-chain design
 
@@ -128,12 +140,14 @@ authority
 fixture_id
 template_id
 status
-opening_sequence
+threshold              // N
+odds_derived           // bool: threshold from odds vs fallback
+opening_sequence       // halftime record sequence
 settlement_sequence
-opening_participant1_goals
-opening_participant2_goals
+halftime_participant1_goals
+halftime_participant2_goals
 opened_at
-lock_at
+locked_at
 outcome
 opening_payload_hash
 settlement_proof_hash
@@ -185,7 +199,7 @@ Prediction values:
 1 = Yes
 ```
 
-There are no tokens, deposits, odds, payouts, claims, or pooled funds in the MVP. Positions are proof-of-prediction records.
+There are no tokens, deposits, odds-based pricing, payouts, claims, or pooled funds in the MVP. Positions are proof-of-prediction records.
 
 ## Authority model
 
@@ -197,23 +211,15 @@ There are no tokens, deposits, odds, payouts, claims, or pooled funds in the MVP
 
 ## TxLINE proof target
 
-The final settlement predicate uses:
+Settlement uses full-match goal stat keys `1` (participant 1 goals) and `2` (participant 2 goals) via TxLINE's `validate_stat_v2` against its daily score-root PDA.
 
-```text
-Participant 1 total goals: stat key 1
-Participant 2 total goals: stat key 2
-Operation: Add
-Comparison: GreaterThan
-Threshold: openingTotal
-```
+**Two-predicate settlement:** the settle instruction takes the claimed outcome and proves it directly, so a false predicate never needs to be interpreted:
 
-The intended final integration calls TxLINE's `validate_stat_v2` against its daily score-root PDA.
-
-**Two-predicate settlement (v1 amendment — see Integration notes):** the settle instruction takes the claimed outcome and proves it directly, so a false predicate never needs to be interpreted:
-
-- Settle `YES`: prove `(stat1 + stat2) GreaterThan openingTotal`.
-- Settle `NO`: prove `(stat1 + stat2) EqualTo openingTotal` against a `game_finalised` record.
+- Settle `YES`: prove `(stat1 + stat2) GreaterThan (N - 1)`.
+- Settle `NO`: prove `(stat1 + stat2) LessThan N` against a `game_finalised` record.
 - An invalid proof must revert rather than settle.
+
+The threshold is static and known at creation, so neither predicate depends on on-chain captured opening state.
 
 If atomic CPI integration cannot be completed before submission, the honest fallback is:
 
@@ -224,9 +230,10 @@ If atomic CPI integration cannot be completed before submission, the honest fall
 
 ## Normalized off-chain update
 
-Only the adapter knows the external TxLINE payload shape. The rest of MatchPulse consumes:
+Only the adapter knows the external TxLINE payload shapes. The rest of MatchPulse consumes:
 
 ```text
+// score update
 fixtureId
 sequence
 observedAt
@@ -235,21 +242,28 @@ participant1Goals
 participant2Goals
 action
 rawPayloadHash
+
+// odds observation (optional)
+fixtureId
+observedAt
+totalsLine          // e.g. 3.5
+overImpliedPct
+underImpliedPct
+rawPayloadHash
 ```
 
-Raw field names must be mapped from an observed TxLINE payload rather than guessed.
+Raw field names must be mapped from observed TxLINE payloads rather than guessed. Odds parsing must inspect `SuperOddsType` and `MarketParameters` dynamically — totals-market presence is fixture-specific and must not be assumed.
 
 ## Demo fixture
 
-Use one completed World Cup group-stage fixture available through TxLINE historical replay.
+Use one completed World Cup group-stage fixture available through TxLINE historical replay (fixtures starting between two weeks and six hours ago).
 
-The fixture ID is configuration. Before integration is considered complete, the repository must contain:
+The fixture ID is configuration. Before integration is considered complete, the repository must contain captured JSON for:
 
-- One captured real replay sequence.
-- Its real fixture ID.
-- At least one eligible H2 trigger update.
-- A later `game_finalised` record.
-- Validation data for goal stat keys `1` and `2`.
+- The full real score replay sequence, including the `HT` record and a later `game_finalised` record.
+- The fixture's real fixture ID.
+- The halftime-time odds data (or a recorded determination that no totals market / odds replay is available, activating fallback mode).
+- The settlement Merkle proof data for goal stat keys `1` and `2` — captured at fixture-selection time, not fetched fresh at demo time, since proof-endpoint retention for old fixtures is unconfirmed.
 
 Mock data remains available only for local tests.
 
@@ -259,16 +273,16 @@ The entire demo should take under three minutes:
 
 1. Start replaying the selected fixture.
 2. Show the live score and TxLINE sequence changing.
-3. The deterministic rule becomes true.
-4. MatchPulse automatically creates the market.
-5. Wallet A predicts `YES`.
-6. Wallet B predicts `NO`.
-7. The 20-second window closes.
-8. A later replay update contains another goal.
-9. The final record arrives.
+3. The halftime record arrives; the trigger fires.
+4. MatchPulse selects `N` from consensus odds (or fallback) and automatically creates the market.
+5. The UI shows the question, the odds-implied probability, and how `N` was derived.
+6. Wallet A predicts `YES`.
+7. Wallet B predicts `NO`.
+8. Replay resumes; the first `H2` update locks the market.
+9. Later updates show more goals; the final record arrives.
 10. TxLINE validates the final total against its Solana-anchored root.
-11. MatchPulse settles `YES`.
-12. The UI identifies Wallet A as the winner and displays the market PDA, proof result, and transaction receipt.
+11. MatchPulse settles the proven outcome.
+12. The UI identifies the winning wallet and displays the market PDA, proof result, and transaction receipt.
 
 ## UI scope
 
@@ -276,9 +290,9 @@ One screen only:
 
 - Fixture and live score
 - Replay status
-- Opportunity-rule indicators
-- Active market question
-- 20-second countdown
+- Trigger indicator (waiting for halftime / fired)
+- Active market question with threshold `N` and its derivation (odds line + implied probability, or fallback)
+- Market open/locked state
 - `YES` and `NO` prediction buttons
 - Market lifecycle timeline
 - TxLINE verification result
@@ -294,13 +308,13 @@ The MVP does not include:
 - Real-money wagering
 - Token custody or payouts
 - AMM or order book
-- Market pricing
+- Market pricing (odds calibrate the question, never user payouts)
 - AI
-- Odds-based triggers
 - Multiple fixtures at once
 - Multiple market templates
+- Next-goal / next-action / time-boxed markets
+- Player, card, or corner markets
 - Knockout-stage extra time or penalties
-- Player props
 - Production-grade keeper decentralization
 - Production MEV protection
 - Arbitrary market creation
@@ -309,7 +323,7 @@ The MVP does not include:
 
 MatchPulse is complete only when one command or UI action can run the full fixture replay and produce:
 
-- An automatically created Market PDA
+- An automatically created Market PDA with an odds-derived (or explicitly fallback) threshold
 - Two Position PDAs from distinct users
 - A locked market
 - A real TxLINE validation result
@@ -323,11 +337,13 @@ Anything that does not help achieve this exact sequence is out of scope.
 
 Checked against [txoracle.json](https://github.com/txodds/tx-on-chain/blob/main/examples/devnet/idl/txoracle.json):
 
-- `validate_stat_v2(payload: StatValidationInput, strategy: NDimensionalStrategy)` takes a single read-only `daily_scores_merkle_roots` account. It is declared to return `bool`, but the program also defines error `6021 PredicateFailed` alongside `6023 InvalidStatProof`. It is therefore **unverified whether a false predicate returns `false` or reverts the transaction** — and a CPI cannot catch a revert. The two-predicate settlement design above (prove `GreaterThan` for YES, `EqualTo` for NO) is correct under either semantics and is the frozen approach. Confirm the actual behavior during payload capture.
-- `Comparison` supports `GreaterThan`, `LessThan`, `EqualTo`; `BinaryExpression` supports `Add`, `Subtract` — everything the two predicates need exists.
+- `validate_stat_v2(payload: StatValidationInput, strategy: NDimensionalStrategy)` takes a single read-only `daily_scores_merkle_roots` account. It is declared to return `bool`, but the program also defines error `6021 PredicateFailed` alongside `6023 InvalidStatProof`. It is therefore **unverified whether a false predicate returns `false` or reverts the transaction** — and a CPI cannot catch a revert. The two-predicate settlement design above (prove `GreaterThan N-1` for YES, `LessThan N` for NO) is correct under either semantics and is the frozen approach. Confirm the actual behavior during payload capture.
+- `Comparison` supports `GreaterThan`, `LessThan`, `EqualTo`; `BinaryExpression` supports `Add`, `Subtract` — everything both predicates need exists.
 - `fixture_id` is `i64` → Market PDA seed uses 8-byte little-endian encoding.
-- Demo pacing: the 20-second window requires two wallet signatures during a live demo. Since replay pacing is under our control, the demo harness should auto-submit Wallet A/B predictions (pre-funded local keypairs) rather than rely on manual signing.
+- **Open question (first integration task): odds replayability.** Scores have a documented historical endpoint; it is unconfirmed whether the odds `updates` endpoint reaches back to halftime of a past fixture, and totals-market presence is fixture-specific. This check decides enhanced vs fallback trigger mode — the build does not block on it.
+- Demo pacing: the prediction window requires two wallet signatures during a live demo. The demo harness should auto-submit Wallet A/B predictions (pre-funded local keypairs) rather than rely on manual signing.
 
 ## Changelog
 
-- **v1 (2026-07-18):** Initial freeze. Amendment folded in at freeze time: NO settles via a second `EqualTo` predicate rather than by interpreting a false `GreaterThan` proof (see Integration notes).
+- **v1.1 (2026-07-18):** Template changed from "another goal before finalized" (H2 tension trigger, 20-second window) to "at least N goals" (halftime trigger, odds-calibrated threshold, lock at second-half kickoff). Motivation: static threshold makes both settlement predicates independent of on-chain opening state; window becomes minutes instead of 20 seconds; odds become load-bearing sponsor integration with a specified fallback (`N = halftimeTotal + 2`) so the demo never depends on odds replayability. Market PDA swaps `opening_*_goals` semantics for `threshold` + `odds_derived` + recorded halftime score. Odds-based triggers removed from non-goals (now in scope in this bounded form).
+- **v1 (2026-07-18):** Initial freeze. Amendment folded in at freeze time: NO settles via a second predicate rather than by interpreting a false `GreaterThan` proof (see Integration notes).
