@@ -77,6 +77,7 @@ export class Session extends EventEmitter {
   private replay: ReplayDriver;
   private latestUpdate: ScoreUpdate | undefined;
   private pendingUpdate: Promise<void> = Promise.resolve();
+  private safetyResumeTimer: NodeJS.Timeout | undefined;
 
   constructor(options: SessionOptions) {
     super();
@@ -103,21 +104,28 @@ export class Session extends EventEmitter {
   private wireReplay(): void {
     this.replay.on("update", (update: ScoreUpdate) => {
       this.latestUpdate = update;
-      this.pendingUpdate = this.keeper.handleUpdate(update).catch((err) => {
-        // eslint-disable-next-line no-console
-        console.error("keeper.handleUpdate failed:", err);
-      });
+      // Serialize updates behind the previous one: chain transactions can
+      // take longer than the replay pace, and overlapping handleUpdate
+      // calls would race on keeper/chain state (duplicate locks etc.).
+      this.pendingUpdate = this.pendingUpdate
+        .then(() => this.keeper.handleUpdate(update))
+        .catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error("keeper.handleUpdate failed:", err);
+        });
       this.emit("change");
     });
 
     this.replay.on("paused", () => {
-      // Let the keeper finish reacting to the HT update (creating the
-      // market) before starting the hold window, then auto-resume so the
-      // demo (and the smoke test) never depends on someone remembering to
-      // call resume().
+      // Halftime pause: hold until positions are in (or an explicit
+      // continue / long safety timeout) — a fixed short window is not
+      // reliable once real transaction latency is involved.
       void this.pendingUpdate.then(() => {
         this.emit("change");
-        setTimeout(() => this.replay.resume(), this.options.htHoldMs ?? 0);
+        this.safetyResumeTimer = setTimeout(
+          () => this.continueSecondHalf(),
+          this.options.htHoldMs ?? 180_000
+        );
       });
     });
 
@@ -125,11 +133,31 @@ export class Session extends EventEmitter {
     this.replay.on("finished", () => this.emit("change"));
   }
 
+  /** Resumes the second half (idempotent — no-op unless paused). */
+  continueSecondHalf(): void {
+    if (this.safetyResumeTimer) {
+      clearTimeout(this.safetyResumeTimer);
+      this.safetyResumeTimer = undefined;
+    }
+    this.replay.resume();
+  }
+
+  /** Surface a failed client command in the visible timeline. */
+  noteFailure(label: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    this.keeper.note(`${label} FAILED: ${message}`);
+  }
+
   /** Starts (or restarts) the demo: fresh chain client, fresh keeper, replay from the top. */
   start(): void {
     // Kill the previous driver first: its "update" handler resolves
     // this.keeper dynamically, so a still-ticking old replay would feed
     // stale updates into the fresh keeper on a mid-run restart.
+    if (this.safetyResumeTimer) {
+      clearTimeout(this.safetyResumeTimer);
+      this.safetyResumeTimer = undefined;
+    }
+    this.pendingUpdate = Promise.resolve();
     this.replay.stop();
     this.replay.removeAllListeners();
     this.chain = this.options.chainClientFactory();
@@ -147,6 +175,11 @@ export class Session extends EventEmitter {
 
   async predict(wallet: "A" | "B", prediction: "YES" | "NO"): Promise<void> {
     await this.keeper.predict(wallet, prediction);
+    // Both demo wallets are in — give the operator a moment to see the
+    // positions land, then resume the second half automatically.
+    if (this.keeper.getState().positions.length >= 2) {
+      setTimeout(() => this.continueSecondHalf(), 2000);
+    }
     this.emit("change");
   }
 
@@ -162,7 +195,7 @@ export class Session extends EventEmitter {
     const state: DemoState = {
       fixture: this.fixture,
       replay: {
-        status: replayStatus === "paused" ? "playing" : replayStatus,
+        status: replayStatus,
         lastSequence: this.latestUpdate?.sequence ?? 0,
         phase: this.latestUpdate?.phase ?? "PRE",
         participant1Goals: this.latestUpdate?.participant1Goals ?? 0,

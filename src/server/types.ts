@@ -5,12 +5,13 @@ import type { MatchPhase } from "../txodds/types.ts";
 export type ClientCommand =
   | { type: "start" } // start/restart replay
   | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
-  | { type: "claim"; wallet: "A" | "B" }; // after settlement
+  | { type: "claim"; wallet: "A" | "B" } // after settlement
+  | { type: "continue" }; // resume second half from the halftime pause
 
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
   replay: {
-    status: "idle" | "playing" | "finished";
+    status: "idle" | "playing" | "paused" | "finished"; // "paused" = halftime, market open
     lastSequence: number;
     phase: MatchPhase;
     participant1Goals: number;

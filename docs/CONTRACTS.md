@@ -56,7 +56,7 @@ Market fields: `authority: Pubkey`, `fixture_id: i64`, `template_id: u8`,
 `outcome: u8`, `opening_payload_hash: [u8; 32]`,
 `settlement_proof_hash: [u8; 32]`, `stake_lamports: u64`,
 `yes_count: u16`, `no_count: u16`, `pot_lamports: u64`,
-`claimed_lamports: u64`, `bump: u8`.
+`claimed_lamports: u64`, `requires_proof: bool`, `bump: u8`.
 
 Position fields: `market: Pubkey`, `user: Pubkey`, `prediction: u8`,
 `claimed: bool`, `submitted_at: i64`, `bump: u8`.
@@ -88,9 +88,13 @@ Instructions:
 create_market(fixture_id: i64, template_id: u8, threshold: u8,
               odds_derived: bool, opening_sequence: u64,
               halftime_participant1_goals: u8, halftime_participant2_goals: u8,
-              opening_payload_hash: [u8; 32], stake_lamports: u64)
+              opening_payload_hash: [u8; 32], stake_lamports: u64,
+              requires_proof: bool)
   signer: authority (keeper). init Market. Requires threshold >
   halftime total, template_id == 1, and stake_lamports > 0.
+  requires_proof pins the market to proof-only settlement: the keeper
+  sets it true whenever a TxLINE settlement proof exists for the
+  fixture.
 
 predict(prediction: u8)
   signer: user (any wallet). init Position AND transfers
@@ -112,9 +116,10 @@ lock_market()
 
 settle_market(outcome: u8, settlement_sequence: u64,
               settlement_proof_hash: [u8; 32])
-  signer: authority (keeper-submitted fallback path per spec; the
-  validate_stat_v2 CPI replaces/augments this later). Locked -> Settled.
-  outcome must be 0 or 1.
+  signer: authority. Keeper-submitted FALLBACK path, permitted ONLY when
+  market.requires_proof == false (rejects with ProofRequired otherwise —
+  the authority cannot bypass proof settlement on a proof-backed
+  market). Locked -> Settled. outcome must be 0 or 1.
 
 void_market()
   signer: authority. Open|Locked -> Void. Sets outcome = 2.
@@ -126,12 +131,15 @@ close_position()
   rent back to the position's recorded user.
 
 close_market()
-  signer: authority. Market must be Settled or Void. Closes the Market
-  PDA, remaining lamports (rent + unclaimed remainder) to the
+  signer: authority. Market must be Settled or Void AND all owed
+  payouts must be claimed: claimed_lamports >= owed, where owed =
+  (pot / winner_count) * winner_count for a settled market with
+  winners, else stake * (yes_count + no_count) (void / zero-winner
+  refunds). Rejects with PayoutsOutstanding otherwise — the authority
+  can never sweep the pot from under unclaimed winners. Closes the
+  Market PDA, remaining lamports (rent + rounding remainder) to the
   authority. Close all positions first (their seeds include the market
   key and close_position needs the market account to verify finality).
-  The demo sweep claims any unclaimed position (permissionless crank)
-  before closing it, so no payout can be swept away.
 ```
 
 All transitions enforced; anything else rejects. No re-settlement. The
@@ -166,6 +174,7 @@ export interface ChainClient {
     halftimeParticipant1Goals: number; halftimeParticipant2Goals: number;
     openingPayloadHash: string;   // sha256 hex
     stakeLamports: number;        // fixed stake per position (keeper-chosen)
+    requiresProof: boolean;       // true when a TxLINE proof exists for the fixture
   }): Promise<ChainMarket>;
   predict(wallet: "A" | "B", prediction: "YES" | "NO"):
     Promise<{ positionAddress: string; tx: string }>;
@@ -197,7 +206,8 @@ Client → server:
 type ClientCommand =
   | { type: "start" }                                   // start/restart replay
   | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
-  | { type: "claim"; wallet: "A" | "B" };               // after settlement
+  | { type: "claim"; wallet: "A" | "B" }                // after settlement
+  | { type: "continue" };                               // resume second half from the halftime pause
 ```
 
 Server → client (every message is the whole state):
@@ -206,7 +216,7 @@ Server → client (every message is the whole state):
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
   replay: {
-    status: "idle" | "playing" | "finished";
+    status: "idle" | "playing" | "paused" | "finished";  // "paused" = halftime, market open, waiting for positions/continue
     lastSequence: number;
     phase: MatchPhase;
     participant1Goals: number;
@@ -247,6 +257,20 @@ export interface DemoState {
 ```
 
 Explorer links (UI): `https://explorer.solana.com/tx/<sig>?cluster=custom&customUrl=http%3A%2F%2Flocalhost%3A8899` (same pattern with `/address/<pubkey>` for accounts). Render links only when `chainMode === "anchor"`.
+
+### Halftime pause semantics
+
+The replay pauses at the HT record and stays paused until ONE of: both
+demo wallets hold positions (resumes after a short grace), a client sends
+{type:"continue"}, or a long safety timeout (MATCHPULSE_HT_HOLD_MS,
+default 180s) fires so an unattended run never hangs. While paused,
+DemoState.replay.status === "paused".
+
+### Command errors
+
+Failed commands (predict/claim/continue) surface as timeline entries
+("<action> FAILED: ...") pushed by the server — the UI renders the
+timeline, so failures are always visible to the operator.
 
 ## 5. Mock replay fixtures
 

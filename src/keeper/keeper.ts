@@ -113,6 +113,12 @@ export class Keeper extends EventEmitter {
     this.state.timeline.push({ at: new Date().toISOString(), message });
   }
 
+  /** Public timeline entry — the server uses this to surface command failures. */
+  note(message: string): void {
+    this.log(message);
+    this.emit("change");
+  }
+
   async handleUpdate(update: ScoreUpdate): Promise<void> {
     const marketExists = this.state.market !== undefined;
     const halftimeTotal = update.participant1Goals + update.participant2Goals;
@@ -201,6 +207,9 @@ export class Keeper extends EventEmitter {
       halftimeParticipant2Goals: update.participant2Goals,
       openingPayloadHash: update.rawPayloadHash,
       stakeLamports: STAKE_LAMPORTS,
+      // A market with a proof on hand is pinned to proof-only settlement:
+      // the program rejects the authority fallback for it (ProofRequired).
+      requiresProof: this.settlementProof !== undefined,
     });
 
     this.state.market = chainMarket;
@@ -250,8 +259,13 @@ export class Keeper extends EventEmitter {
         outcome,
         proof: this.settlementProof!,
       }));
-      verificationSummary = `txoracle validate_stat_v2 CPI proved goal stats (keys 1,2) against Solana-anchored root: total ${finalTotal} vs threshold ${n} -> ${outcome}`;
-      this.log("Settled via on-chain TxLINE proof (validate_stat_v2 CPI)");
+      if (this.chain.simulatesProofs) {
+        verificationSummary = `SIMULATED proof validation (memory mode — no real CPI): total ${finalTotal} vs threshold ${n} -> ${outcome}`;
+        this.log("Settled via SIMULATED proof validation (memory mode)");
+      } else {
+        verificationSummary = `txoracle validate_stat_v2 CPI proved goal stats (keys 1,2) against Solana-anchored root: total ${finalTotal} vs threshold ${n} -> ${outcome}`;
+        this.log("Settled via on-chain TxLINE proof (validate_stat_v2 CPI)");
+      }
     } else {
       ({ tx } = await this.chain.settleMarket({
         outcome,

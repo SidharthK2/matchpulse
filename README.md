@@ -2,7 +2,7 @@
 
 > When the whistle blows for halftime, a market opens.
 
-MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana — the market opens automatically, proves its own outcome on-chain, and pays the winner by code. Built for the Solana × TxODDS World Cup hackathon.
+MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana — the market opens automatically, proves its own outcome on-chain, and makes winners' payouts permissionlessly claimable. Built for the Solana × TxODDS World Cup hackathon.
 
 ![MatchPulse demo — settled market](docs/assets/demo-settled.png)
 
@@ -16,7 +16,7 @@ Most prediction markets are created manually before a match, settled by an opaqu
 4. **Predict** — any wallet takes a YES/NO position (one per wallet, enforced by PDA init), staking a flat 0.1 SOL that is escrowed in the market account itself.
 5. **Lock** — the first second-half update locks the market.
 6. **Settle** — the final score settles the market via an on-chain Merkle proof, with the outcome, settlement sequence, and proof hash recorded on-chain.
-7. **Claim** — winners split the pot equally through a permissionless `claim` instruction; the program pays the position's recorded owner, whoever cranks it. Void markets refund every stake.
+7. **Claim** — winners split the pot equally through a permissionless `claim` instruction; the program pays the position's recorded owner, whoever cranks it. Void markets refund every stake. The authority can never sweep unclaimed payouts (`close_market` rejects until all owed claims are paid).
 
 Every state transition is a visible on-chain transaction.
 
@@ -63,7 +63,7 @@ TxLINE payloads ──▶ adapter ──▶ normalized updates ──▶ keeper 
 ## Honest status
 
 - **Data: real.** The default replay is World Cup fixture 18237038 — **France v Spain, July 14 2026** (HT 0–1, final 0–2) — captured verbatim from TxLINE's historical API via their devnet free-tier subscription flow (`scripts/txline/`), including the halftime consensus odds (real totals market, line 2.5 → N=3) and the settlement Merkle proofs. Full provenance in `fixtures/captured/README.md`. The 1027-record stream is downsampled to 82 for demo pacing (every goal change kept, including a VAR reversal; original TxLINE sequence numbers preserved). Mock fixtures remain for offline tests (`pnpm demo:mock`).
-- **Settlement: trustless.** `settle_market_with_proof` CPIs into TxODDS' txoracle `validate_stat_v2` on-chain: the predicate strategy is built inside our program from stored market state (YES proves total goals `GreaterThan N−1`, NO proves `LessThan N`), the proof is pinned to the market's fixture ID and goal stat keys at full-match period, and settlement is permissionless — a valid proof is its own authorization. The demo validator clones the oracle program and its Solana-anchored daily score root from devnet, so the proof verified in the demo is the real one. Keeper-submitted `settle_market` remains only as the documented fallback for fixtures without a proof. Empirical note: `validate_stat_v2` returns `false` on a failed predicate (no revert); our program rejects `false` with `InvalidProof`.
+- **Settlement: trustless.** `settle_market_with_proof` CPIs into TxODDS' txoracle `validate_stat_v2` on-chain: the predicate strategy is built inside our program from stored market state (YES proves total goals `GreaterThan N−1`, NO proves `LessThan N`), the proof is pinned to the market's fixture ID and goal stat keys at full-match period, and settlement is permissionless — a valid proof is its own authorization. The demo validator clones the oracle program and its Solana-anchored daily score root from devnet, so the proof verified in the demo is the real one. Markets created with a proof on hand are **pinned to proof-only settlement** (`requires_proof`) — the authority fallback `settle_market` is rejected on-chain for them, so trustlessness can't be bypassed. The keeper-submitted fallback exists only for fixtures without a proof (mock mode). Empirical note: `validate_stat_v2` returns `false` on a failed predicate (no revert); our program rejects `false` with `InvalidProof`.
 - **Stakes: real SOL moves.** Every position escrows a flat 0.1 SOL in the market account; winners split the pot equally via permissionless `claim` (exact-payout asserted in tests), void markets refund, and close instructions refuse to sweep unclaimed payouts.
 - **Not in scope** (deliberately — see the spec's non-goals): real-money wagering (local/devnet SOL only), odds-based pricing or AMMs, variable stakes, multiple fixtures/templates, production keeper decentralization.
 

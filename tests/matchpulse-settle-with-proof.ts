@@ -171,7 +171,8 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
         OPENING_PAYLOAD_HASH,
-        STAKE_LAMPORTS
+        STAKE_LAMPORTS,
+        true // requires_proof: this market settles via settle_market_with_proof only
       )
       .accountsPartial({ authority, market: marketPdaAddr })
       .rpc();
@@ -186,6 +187,36 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
       market.status,
       STATUS_LOCKED,
       "market must be Locked before proof settlement"
+    );
+  });
+
+  it("rejects the authority's settle_market fallback on a requires_proof market (ProofRequired)", async () => {
+    try {
+      await program.methods
+        .settleMarket(
+          OUTCOME_NO,
+          new BN(1),
+          Array.from(new Uint8Array(32).fill(3))
+        )
+        .accountsPartial({
+          authority,
+          market: marketPdaAddr,
+        })
+        .rpc();
+      assert.fail("expected ProofRequired error");
+    } catch (err) {
+      if (err instanceof AnchorError) {
+        assert.equal(err.error.errorCode.code, "ProofRequired");
+      } else {
+        assert.include(errorText(err), "Error Code: ProofRequired");
+      }
+    }
+
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.equal(
+      market.status,
+      STATUS_LOCKED,
+      "market must remain Locked after a rejected settle_market fallback"
     );
   });
 

@@ -3,8 +3,10 @@
 // (section 2) for the authoritative product/interface definitions.
 //
 // Exactly one template is supported: "Will the match finish with at least
-// N goals?" (template_id == TEMPLATE_TOTAL_GOALS). There are no tokens,
-// deposits, or payouts — positions are proof-of-prediction records only.
+// N goals?" (template_id == TEMPLATE_TOTAL_GOALS). Positions stake real
+// lamports into a fixed-stake escrow held by the Market PDA itself; claims,
+// refunds, and rent-reclaim on close are all permissionless cranks guarded
+// by on-chain invariants (see docs/CONTRACTS.md section 2).
 
 use anchor_lang::prelude::*;
 
@@ -39,6 +41,7 @@ pub mod matchpulse {
         halftime_participant2_goals: u8,
         opening_payload_hash: [u8; 32],
         stake_lamports: u64,
+        requires_proof: bool,
     ) -> Result<()> {
         require!(
             template_id == TEMPLATE_TOTAL_GOALS,
@@ -72,6 +75,7 @@ pub mod matchpulse {
         market.no_count = 0;
         market.pot_lamports = 0;
         market.claimed_lamports = 0;
+        market.requires_proof = requires_proof;
         market.bump = ctx.bumps.market;
         Ok(())
     }
@@ -198,7 +202,10 @@ pub mod matchpulse {
     }
 
     /// Moves a Locked market to Settled with the proven `outcome` (0 No,
-    /// 1 Yes). No re-settlement is possible once Settled.
+    /// 1 Yes). No re-settlement is possible once Settled. This is the
+    /// keeper-submitted fallback path: permitted ONLY when
+    /// `market.requires_proof == false`, so the authority can never bypass
+    /// proof settlement on a market pinned to proof-only settlement.
     pub fn settle_market(
         ctx: Context<SettleMarket>,
         outcome: u8,
@@ -209,6 +216,7 @@ pub mod matchpulse {
 
         let market = &mut ctx.accounts.market;
         require!(market.status == STATUS_LOCKED, ErrorCode::MarketNotLocked);
+        require!(!market.requires_proof, ErrorCode::ProofRequired);
 
         market.status = STATUS_SETTLED;
         market.outcome = outcome;
@@ -366,7 +374,41 @@ pub mod matchpulse {
     /// Closes a Settled or Void market, returning rent to the authority.
     /// Close all positions first: their PDA seeds include the market key,
     /// and close_position needs the market account to verify finality.
-    pub fn close_market(_ctx: Context<CloseMarket>) -> Result<()> {
+    /// Requires all owed payouts to already be claimed
+    /// (`claimed_lamports >= owed`, per docs/CONTRACTS.md's close_market
+    /// section) — the authority can never sweep the pot out from under
+    /// unclaimed winners or refunds.
+    pub fn close_market(ctx: Context<CloseMarket>) -> Result<()> {
+        let market = &ctx.accounts.market;
+
+        let winner_count = if market.outcome == OUTCOME_YES {
+            market.yes_count
+        } else {
+            market.no_count
+        };
+
+        let owed = if market.status == STATUS_SETTLED && winner_count > 0 {
+            let per_winner = market
+                .pot_lamports
+                .checked_div(winner_count as u64)
+                .ok_or(ErrorCode::MathOverflow)?;
+            per_winner
+                .checked_mul(winner_count as u64)
+                .ok_or(ErrorCode::MathOverflow)?
+        } else {
+            let total_positions = (market.yes_count as u64)
+                .checked_add(market.no_count as u64)
+                .ok_or(ErrorCode::MathOverflow)?;
+            market
+                .stake_lamports
+                .checked_mul(total_positions)
+                .ok_or(ErrorCode::MathOverflow)?
+        };
+
+        require!(
+            market.claimed_lamports >= owed,
+            ErrorCode::PayoutsOutstanding
+        );
         Ok(())
     }
 }
@@ -605,6 +647,10 @@ pub mod error {
         NothingToClaim,
         #[msg("close_position requires the position's payout to be claimed first")]
         PayoutNotClaimed,
+        #[msg("settle_market is disabled on this market; it requires proof-based settlement via settle_market_with_proof")]
+        ProofRequired,
+        #[msg("close_market requires all owed payouts to be claimed first")]
+        PayoutsOutstanding,
     }
 }
 
@@ -634,6 +680,7 @@ pub mod state {
         pub no_count: u16,
         pub pot_lamports: u64,
         pub claimed_lamports: u64,
+        pub requires_proof: bool,
         pub bump: u8,
     }
 

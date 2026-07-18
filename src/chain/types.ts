@@ -48,6 +48,12 @@ export interface ChainMarket {
 }
 
 export interface ChainClient {
+  /**
+   * True when this client cannot perform real proof validation and only
+   * simulates it (memory mode). The keeper words the verification result
+   * accordingly — "validated on-chain" claims are reserved for real CPIs.
+   */
+  readonly simulatesProofs?: boolean;
   createMarket(args: {
     fixtureId: string;
     threshold: number;
@@ -57,6 +63,7 @@ export interface ChainClient {
     halftimeParticipant2Goals: number;
     openingPayloadHash: string; // sha256 hex
     stakeLamports: number; // fixed stake per position (keeper-chosen)
+    requiresProof: boolean; // true when a TxLINE proof exists for the fixture
   }): Promise<ChainMarket>;
   predict(
     wallet: "A" | "B",

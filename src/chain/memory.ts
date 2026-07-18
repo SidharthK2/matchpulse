@@ -19,6 +19,7 @@ import type {
  * can mistake them for real Solana addresses/signatures.
  */
 export class InMemoryChainClient implements ChainClient {
+  readonly simulatesProofs = true;
   private market: ChainMarket | undefined;
   private readonly positions = new Map<
     "A" | "B",
@@ -56,6 +57,7 @@ export class InMemoryChainClient implements ChainClient {
     halftimeParticipant2Goals: number;
     openingPayloadHash: string;
     stakeLamports: number;
+    requiresProof: boolean;
   }): Promise<ChainMarket> {
     if (this.market) {
       throw new Error(

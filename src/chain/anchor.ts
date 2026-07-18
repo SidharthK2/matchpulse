@@ -120,9 +120,9 @@ function mapTxLineProof(proof: TxLineProofNode[]) {
  * on-chain `StatValidationInput` shape `settle_market_with_proof` expects
  * (matches txoracle's IDL type of the same name — see
  * `programs/matchpulse/idls/txoracle.json` and
- * `programs/matchpulse/src/lib.rs`'s `settle_market_with_proof`). Exported
- * so the keeper/server orchestrator can build this once TxLINE's proof
- * fetch is wired up there; this module does not call TxLINE itself.
+ * `programs/matchpulse/src/lib.rs`'s `settle_market_with_proof`). The
+ * keeper passes the captured proof through settleMarketWithProof below;
+ * this module never fetches from TxLINE itself.
  */
 export function buildStatValidationInputFromTxLineProof(
   response: TxLineStatValidationResponse
@@ -333,6 +333,7 @@ export class AnchorChainClient implements ChainClient {
     halftimeParticipant2Goals: number;
     openingPayloadHash: string;
     stakeLamports: number;
+    requiresProof: boolean;
   }): Promise<ChainMarket> {
     await this.ensureFunded();
 
@@ -351,7 +352,8 @@ export class AnchorChainClient implements ChainClient {
         args.halftimeParticipant1Goals,
         args.halftimeParticipant2Goals,
         openingPayloadHash,
-        new BN(args.stakeLamports)
+        new BN(args.stakeLamports),
+        args.requiresProof
       )
       .accountsPartial({
         authority: this.authority.publicKey,

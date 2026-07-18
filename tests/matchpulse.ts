@@ -127,7 +127,8 @@ describe("matchpulse", () => {
           HALFTIME_P1_GOALS,
           HALFTIME_P2_GOALS,
           OPENING_PAYLOAD_HASH,
-          STAKE_LAMPORTS
+          STAKE_LAMPORTS,
+          false
         )
         .accountsPartial({
           authority,
@@ -151,7 +152,8 @@ describe("matchpulse", () => {
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
         OPENING_PAYLOAD_HASH,
-        STAKE_LAMPORTS
+        STAKE_LAMPORTS,
+        false
       )
       .accountsPartial({
         authority,
@@ -196,7 +198,8 @@ describe("matchpulse", () => {
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
         OPENING_PAYLOAD_HASH,
-        STAKE_LAMPORTS
+        STAKE_LAMPORTS,
+        false
       )
       .accountsPartial({
         authority,
@@ -403,6 +406,22 @@ describe("matchpulse", () => {
     );
   });
 
+  it("rejects close_market before payouts are claimed (PayoutsOutstanding)", async () => {
+    try {
+      await program.methods
+        .closeMarket()
+        .accountsPartial({ authority, market: marketPdaAddr })
+        .rpc();
+      assert.fail("expected PayoutsOutstanding error");
+    } catch (err) {
+      assertAnchorErrorCode(err, "PayoutsOutstanding");
+    }
+
+    // Market must still exist and be untouched by the rejected close.
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.equal(market.status, STATUS_SETTLED);
+  });
+
   it("pays winner A the full pot on claim (provider wallet cranks it, permissionless)", async () => {
     const marketBefore = await program.account.market.fetch(marketPdaAddr);
     const expectedPayout = marketBefore.potLamports.div(
@@ -515,7 +534,8 @@ describe("matchpulse", () => {
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
         OPENING_PAYLOAD_HASH,
-        STAKE_LAMPORTS
+        STAKE_LAMPORTS,
+        false
       )
       .accountsPartial({ authority, market: marketPdaAddr })
       .rpc();

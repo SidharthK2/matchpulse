@@ -33,7 +33,7 @@ const fixtureSource: "mock" | "captured" =
 const mockVariant =
   process.env.MATCHPULSE_MOCK_VARIANT === "yes" ? "yes" : "default";
 const paceMs = Number(process.env.MATCHPULSE_PACE_MS ?? 500);
-const htHoldMs = Number(process.env.MATCHPULSE_HT_HOLD_MS ?? 5000);
+const htHoldMs = Number(process.env.MATCHPULSE_HT_HOLD_MS ?? 180_000);
 
 const chainMode: "memory" | "anchor" =
   process.env.MATCHPULSE_CHAIN === "anchor" ? "anchor" : "memory";
@@ -89,6 +89,10 @@ function handleCommand(command: ClientCommand): void {
   }
   if (command.type === "predict") {
     session.predict(command.wallet, command.prediction).catch((err) => {
+      session.noteFailure(
+        `Prediction (wallet ${command.wallet}, ${command.prediction})`,
+        err
+      );
       // eslint-disable-next-line no-console
       console.error(
         `predict(${command.wallet}, ${command.prediction}) failed:`,
@@ -99,9 +103,14 @@ function handleCommand(command: ClientCommand): void {
   }
   if (command.type === "claim") {
     session.claim(command.wallet).catch((err) => {
+      session.noteFailure(`Claim (wallet ${command.wallet})`, err);
       // eslint-disable-next-line no-console
       console.error(`claim(${command.wallet}) failed:`, err);
     });
+    return;
+  }
+  if (command.type === "continue") {
+    session.continueSecondHalf();
     return;
   }
 }

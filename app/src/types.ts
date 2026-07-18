@@ -14,12 +14,14 @@ export type MatchPhase =
 export type ClientCommand =
   | { type: "start" }
   | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
-  | { type: "claim"; wallet: "A" | "B" };
+  | { type: "claim"; wallet: "A" | "B" }
+  | { type: "continue" };
 
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
   replay: {
-    status: "idle" | "playing" | "finished";
+    // "paused" = halftime pause: market open, waiting for positions/continue
+    status: "idle" | "playing" | "paused" | "finished";
     lastSequence: number;
     phase: MatchPhase;
     participant1Goals: number;
