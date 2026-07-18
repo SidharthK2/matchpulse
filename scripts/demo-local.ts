@@ -159,6 +159,22 @@ async function ensureProgramDeployed(): Promise<void> {
   // its IDL, which the anchor chain client reads at runtime) first.
   const soPath = join(process.cwd(), "target", "deploy", "matchpulse.so");
   const idlJsonPath = join(process.cwd(), "target", "idl", "matchpulse.json");
+  // The program keypair must match declare_id!, but target/ is gitignored —
+  // install the committed demo program keypair (program-keypair.json, a
+  // deploy-authority key for this demo program id, not a funds key) so a
+  // fresh clone deploys at the declared address instead of a random one
+  // (which fails with DeclaredProgramIdMismatch).
+  const programKeypairPath = join(
+    process.cwd(),
+    "target",
+    "deploy",
+    "matchpulse-keypair.json"
+  );
+  const committedKeypairPath = join(process.cwd(), "program-keypair.json");
+  if (!existsSync(programKeypairPath) && existsSync(committedKeypairPath)) {
+    mkdirSync(join(process.cwd(), "target", "deploy"), { recursive: true });
+    writeFileSync(programKeypairPath, readFileSync(committedKeypairPath));
+  }
   if (!existsSync(soPath) || !existsSync(idlJsonPath)) {
     // eslint-disable-next-line no-console
     console.log("target/ artifacts missing — running `anchor build` first...");
