@@ -19,6 +19,7 @@ const HALFTIME_P1_GOALS = 1;
 const HALFTIME_P2_GOALS = 0;
 const OPENING_SEQUENCE = new BN(10);
 const SETTLEMENT_SEQUENCE = new BN(42);
+const STAKE_LAMPORTS = new BN(100_000_000); // 0.1 SOL
 
 // Deterministic 32-byte test hashes.
 const OPENING_PAYLOAD_HASH = Array.from(new Uint8Array(32).fill(1));
@@ -125,7 +126,8 @@ describe("matchpulse", () => {
           OPENING_SEQUENCE,
           HALFTIME_P1_GOALS,
           HALFTIME_P2_GOALS,
-          OPENING_PAYLOAD_HASH
+          OPENING_PAYLOAD_HASH,
+          STAKE_LAMPORTS
         )
         .accountsPartial({
           authority,
@@ -148,7 +150,8 @@ describe("matchpulse", () => {
         OPENING_SEQUENCE,
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
-        OPENING_PAYLOAD_HASH
+        OPENING_PAYLOAD_HASH,
+        STAKE_LAMPORTS
       )
       .accountsPartial({
         authority,
@@ -192,7 +195,8 @@ describe("matchpulse", () => {
         OPENING_SEQUENCE,
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
-        OPENING_PAYLOAD_HASH
+        OPENING_PAYLOAD_HASH,
+        STAKE_LAMPORTS
       )
       .accountsPartial({
         authority,
@@ -214,7 +218,11 @@ describe("matchpulse", () => {
     }
   });
 
-  it("accepts a YES prediction from wallet A and a NO prediction from wallet B", async () => {
+  it("accepts a YES prediction from wallet A and a NO prediction from wallet B, transferring the stake", async () => {
+    const marketLamportsBefore = await provider.connection.getBalance(
+      marketPdaAddr
+    );
+
     await program.methods
       .predict(PREDICTION_YES)
       .accountsPartial({
@@ -224,6 +232,15 @@ describe("matchpulse", () => {
       })
       .signers([walletA])
       .rpc();
+
+    const marketLamportsAfterA = await provider.connection.getBalance(
+      marketPdaAddr
+    );
+    assert.equal(
+      marketLamportsAfterA - marketLamportsBefore,
+      STAKE_LAMPORTS.toNumber(),
+      "market account balance should increase by exactly one stake"
+    );
 
     await program.methods
       .predict(PREDICTION_NO)
@@ -235,15 +252,34 @@ describe("matchpulse", () => {
       .signers([walletB])
       .rpc();
 
+    const marketLamportsAfterB = await provider.connection.getBalance(
+      marketPdaAddr
+    );
+    assert.equal(
+      marketLamportsAfterB - marketLamportsAfterA,
+      STAKE_LAMPORTS.toNumber(),
+      "market account balance should increase by exactly one stake"
+    );
+
     const positionA = await program.account.position.fetch(positionAAddr);
     assert.ok(positionA.market.equals(marketPdaAddr));
     assert.ok(positionA.user.equals(walletA.publicKey));
     assert.equal(positionA.prediction, PREDICTION_YES);
+    assert.equal(positionA.claimed, false);
     assert.ok(positionA.submittedAt.toNumber() > 0);
 
     const positionB = await program.account.position.fetch(positionBAddr);
     assert.ok(positionB.user.equals(walletB.publicKey));
     assert.equal(positionB.prediction, PREDICTION_NO);
+    assert.equal(positionB.claimed, false);
+
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.equal(market.yesCount, 1);
+    assert.equal(market.noCount, 1);
+    assert.ok(
+      market.potLamports.eq(STAKE_LAMPORTS.mul(new BN(2))),
+      "pot_lamports should equal both stakes"
+    );
   });
 
   it("rejects a second prediction from the same wallet", async () => {
@@ -367,6 +403,83 @@ describe("matchpulse", () => {
     );
   });
 
+  it("pays winner A the full pot on claim (provider wallet cranks it, permissionless)", async () => {
+    const marketBefore = await program.account.market.fetch(marketPdaAddr);
+    const expectedPayout = marketBefore.potLamports.div(
+      new BN(marketBefore.yesCount)
+    );
+    assert.ok(
+      expectedPayout.eq(STAKE_LAMPORTS.mul(new BN(2))),
+      "sole winner should receive both stakes (0.2 SOL)"
+    );
+
+    const walletABalanceBefore = await provider.connection.getBalance(
+      walletA.publicKey
+    );
+
+    // The provider wallet (authority) is the fee payer/crank here, so
+    // wallet A's own balance delta is exactly the payout (no fee deducted
+    // from A).
+    await program.methods
+      .claim()
+      .accountsPartial({
+        signer: authority,
+        market: marketPdaAddr,
+        position: positionAAddr,
+        user: walletA.publicKey,
+      })
+      .rpc();
+
+    const walletABalanceAfter = await provider.connection.getBalance(
+      walletA.publicKey
+    );
+    assert.equal(
+      walletABalanceAfter - walletABalanceBefore,
+      expectedPayout.toNumber(),
+      "wallet A's balance should increase by exactly the payout"
+    );
+
+    const positionA = await program.account.position.fetch(positionAAddr);
+    assert.equal(positionA.claimed, true);
+
+    const marketAfter = await program.account.market.fetch(marketPdaAddr);
+    assert.ok(marketAfter.claimedLamports.eq(expectedPayout));
+  });
+
+  it("rejects a claim from loser B with NothingToClaim", async () => {
+    try {
+      await program.methods
+        .claim()
+        .accountsPartial({
+          signer: authority,
+          market: marketPdaAddr,
+          position: positionBAddr,
+          user: walletB.publicKey,
+        })
+        .rpc();
+      assert.fail("expected NothingToClaim error");
+    } catch (err) {
+      assertAnchorErrorCode(err, "NothingToClaim");
+    }
+  });
+
+  it("rejects a second claim from winner A (already claimed)", async () => {
+    try {
+      await program.methods
+        .claim()
+        .accountsPartial({
+          signer: authority,
+          market: marketPdaAddr,
+          position: positionAAddr,
+          user: walletA.publicKey,
+        })
+        .rpc();
+      assert.fail("expected NothingToClaim error on double-claim");
+    } catch (err) {
+      assertAnchorErrorCode(err, "NothingToClaim");
+    }
+  });
+
   it("closes positions and market after settlement, allowing re-creation", async () => {
     for (const [position, user] of [
       [positionAAddr, walletA.publicKey],
@@ -401,7 +514,8 @@ describe("matchpulse", () => {
         OPENING_SEQUENCE,
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
-        OPENING_PAYLOAD_HASH
+        OPENING_PAYLOAD_HASH,
+        STAKE_LAMPORTS
       )
       .accountsPartial({ authority, market: marketPdaAddr })
       .rpc();

@@ -38,6 +38,7 @@ pub mod matchpulse {
         halftime_participant1_goals: u8,
         halftime_participant2_goals: u8,
         opening_payload_hash: [u8; 32],
+        stake_lamports: u64,
     ) -> Result<()> {
         require!(
             template_id == TEMPLATE_TOTAL_GOALS,
@@ -48,6 +49,7 @@ pub mod matchpulse {
             .checked_add(halftime_participant2_goals)
             .ok_or(ErrorCode::InvalidThreshold)?;
         require!(threshold > halftime_total, ErrorCode::InvalidThreshold);
+        require!(stake_lamports > 0, ErrorCode::InvalidStake);
 
         let market = &mut ctx.accounts.market;
         market.authority = ctx.accounts.authority.key();
@@ -65,12 +67,20 @@ pub mod matchpulse {
         market.outcome = OUTCOME_NO;
         market.opening_payload_hash = opening_payload_hash;
         market.settlement_proof_hash = [0u8; 32];
+        market.stake_lamports = stake_lamports;
+        market.yes_count = 0;
+        market.no_count = 0;
+        market.pot_lamports = 0;
+        market.claimed_lamports = 0;
         market.bump = ctx.bumps.market;
         Ok(())
     }
 
     /// Creates the caller's `Position` PDA recording a single, immutable
-    /// prediction. Requires the market to still be Open; the PDA `init`
+    /// prediction, and transfers `market.stake_lamports` from the caller
+    /// into the Market PDA account itself (the pot rides on top of the
+    /// account's rent-exempt balance; see docs/CONTRACTS.md's "Stakes"
+    /// section). Requires the market to still be Open; the PDA `init`
     /// constraint enforces one position per (market, user).
     pub fn predict(ctx: Context<Predict>, prediction: u8) -> Result<()> {
         require!(
@@ -79,12 +89,100 @@ pub mod matchpulse {
         );
         require!(prediction <= 1, ErrorCode::InvalidPrediction);
 
+        let stake_lamports = ctx.accounts.market.stake_lamports;
+        anchor_lang::system_program::transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                anchor_lang::system_program::Transfer {
+                    from: ctx.accounts.user.to_account_info(),
+                    to: ctx.accounts.market.to_account_info(),
+                },
+            ),
+            stake_lamports,
+        )?;
+
+        let market = &mut ctx.accounts.market;
+        if prediction == PREDICTION_YES {
+            market.yes_count = market
+                .yes_count
+                .checked_add(1)
+                .ok_or(ErrorCode::MathOverflow)?;
+        } else {
+            market.no_count = market
+                .no_count
+                .checked_add(1)
+                .ok_or(ErrorCode::MathOverflow)?;
+        }
+        market.pot_lamports = market
+            .pot_lamports
+            .checked_add(stake_lamports)
+            .ok_or(ErrorCode::MathOverflow)?;
+
         let position = &mut ctx.accounts.position;
         position.market = ctx.accounts.market.key();
         position.user = ctx.accounts.user.key();
         position.prediction = prediction;
+        position.claimed = false;
         position.submitted_at = Clock::get()?.unix_timestamp;
         position.bump = ctx.bumps.position;
+        Ok(())
+    }
+
+    /// Permissionless claim: pays out (or refunds) a position once its
+    /// market is Settled or Void, per the payout rule in
+    /// docs/CONTRACTS.md's "Stakes" section. Any signer may crank this
+    /// (fee payer only) — lamports always go to the account recorded as
+    /// `position.user`, constrained by `address`.
+    pub fn claim(ctx: Context<Claim>) -> Result<()> {
+        let market_status = ctx.accounts.market.status;
+        require!(
+            market_status == STATUS_SETTLED || market_status == STATUS_VOID,
+            ErrorCode::MarketStillActive
+        );
+        require!(!ctx.accounts.position.claimed, ErrorCode::NothingToClaim);
+
+        let stake_lamports = ctx.accounts.market.stake_lamports;
+        let outcome = ctx.accounts.market.outcome;
+        let winner_count = if outcome == OUTCOME_YES {
+            ctx.accounts.market.yes_count
+        } else {
+            ctx.accounts.market.no_count
+        };
+
+        let payout = if market_status == STATUS_VOID || winner_count == 0 {
+            stake_lamports
+        } else if ctx.accounts.position.prediction == outcome {
+            ctx.accounts.market.pot_lamports / winner_count as u64
+        } else {
+            return err!(ErrorCode::NothingToClaim);
+        };
+
+        let market = &mut ctx.accounts.market;
+        let new_claimed_lamports = market
+            .claimed_lamports
+            .checked_add(payout)
+            .ok_or(ErrorCode::MathOverflow)?;
+        require!(
+            new_claimed_lamports <= market.pot_lamports,
+            ErrorCode::MathOverflow
+        );
+
+        **market.to_account_info().try_borrow_mut_lamports()? = market
+            .to_account_info()
+            .lamports()
+            .checked_sub(payout)
+            .ok_or(ErrorCode::MathOverflow)?;
+        **ctx.accounts.user.try_borrow_mut_lamports()? = ctx
+            .accounts
+            .user
+            .lamports()
+            .checked_add(payout)
+            .ok_or(ErrorCode::MathOverflow)?;
+
+        market.claimed_lamports = new_claimed_lamports;
+
+        let position = &mut ctx.accounts.position;
+        position.claimed = true;
         Ok(())
     }
 
@@ -242,7 +340,26 @@ pub mod matchpulse {
     /// Closes a Position PDA once its market is Settled or Void, returning
     /// rent to the user who paid for it. Rent hygiene only — it does not
     /// alter any market outcome, which is final before this can run.
-    pub fn close_position(_ctx: Context<ClosePosition>) -> Result<()> {
+    /// Requires the position to owe nothing: either already claimed, or a
+    /// loser of a settled market with a non-zero winner count (nothing was
+    /// ever owed to it).
+    pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
+        let market = &ctx.accounts.market;
+        let position = &ctx.accounts.position;
+
+        let winner_count = if market.outcome == OUTCOME_YES {
+            market.yes_count
+        } else {
+            market.no_count
+        };
+        let is_settled_loser = market.status == STATUS_SETTLED
+            && winner_count > 0
+            && position.prediction != market.outcome;
+
+        require!(
+            position.claimed || is_settled_loser,
+            ErrorCode::PayoutNotClaimed
+        );
         Ok(())
     }
 
@@ -275,6 +392,7 @@ pub struct Predict<'info> {
     #[account(mut)]
     pub user: Signer<'info>,
     #[account(
+        mut,
         seeds = [MARKET_SEED, market.fixture_id.to_le_bytes().as_ref(), &[market.template_id]],
         bump = market.bump
     )]
@@ -288,6 +406,28 @@ pub struct Predict<'info> {
     )]
     pub position: Account<'info, Position>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Claim<'info> {
+    /// Any signer; fee payer only. Permissionless crank — lamports always
+    /// go to the account matching `position.user`, not this signer.
+    pub signer: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, market.fixture_id.to_le_bytes().as_ref(), &[market.template_id]],
+        bump = market.bump
+    )]
+    pub market: Account<'info, Market>,
+    #[account(
+        mut,
+        seeds = [POSITION_SEED, market.key().as_ref(), position.user.as_ref()],
+        bump = position.bump
+    )]
+    pub position: Account<'info, Position>,
+    /// CHECK: payout destination; constrained to the user recorded in the position.
+    #[account(mut, address = position.user)]
+    pub user: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -419,6 +559,13 @@ pub mod constants {
     pub const OUTCOME_YES: u8 = 1;
     #[constant]
     pub const OUTCOME_VOID: u8 = 2;
+
+    /// Position.prediction values (share the same encoding as outcome's
+    /// No/Yes cases).
+    #[constant]
+    pub const PREDICTION_NO: u8 = 0;
+    #[constant]
+    pub const PREDICTION_YES: u8 = 1;
 }
 
 pub mod error {
@@ -450,6 +597,14 @@ pub mod error {
         ProofFixtureMismatch,
         #[msg("proof payload must prove exactly stat keys 1 and 2 at period 100")]
         ProofStatShapeMismatch,
+        #[msg("stake_lamports must be greater than zero")]
+        InvalidStake,
+        #[msg("checked math overflow/underflow")]
+        MathOverflow,
+        #[msg("this position has nothing to claim (loser of a settled market, or already refunded)")]
+        NothingToClaim,
+        #[msg("close_position requires the position's payout to be claimed first")]
+        PayoutNotClaimed,
     }
 }
 
@@ -474,6 +629,11 @@ pub mod state {
         pub outcome: u8,
         pub opening_payload_hash: [u8; 32],
         pub settlement_proof_hash: [u8; 32],
+        pub stake_lamports: u64,
+        pub yes_count: u16,
+        pub no_count: u16,
+        pub pot_lamports: u64,
+        pub claimed_lamports: u64,
         pub bump: u8,
     }
 
@@ -483,6 +643,7 @@ pub mod state {
         pub market: Pubkey,
         pub user: Pubkey,
         pub prediction: u8,
+        pub claimed: bool,
         pub submitted_at: i64,
         pub bump: u8,
     }

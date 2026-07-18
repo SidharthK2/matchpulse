@@ -54,10 +54,27 @@ Market fields: `authority: Pubkey`, `fixture_id: i64`, `template_id: u8`,
 `settlement_sequence: u64`, `halftime_participant1_goals: u8`,
 `halftime_participant2_goals: u8`, `opened_at: i64`, `locked_at: i64`,
 `outcome: u8`, `opening_payload_hash: [u8; 32]`,
-`settlement_proof_hash: [u8; 32]`, `bump: u8`.
+`settlement_proof_hash: [u8; 32]`, `stake_lamports: u64`,
+`yes_count: u16`, `no_count: u16`, `pot_lamports: u64`,
+`claimed_lamports: u64`, `bump: u8`.
 
 Position fields: `market: Pubkey`, `user: Pubkey`, `prediction: u8`,
-`submitted_at: i64`, `bump: u8`.
+`claimed: bool`, `submitted_at: i64`, `bump: u8`.
+
+### Stakes (v1.3)
+
+Each position stakes exactly `market.stake_lamports` (fixed at market
+creation; demo uses 0.1 SOL). The stake is transferred from the user into
+the Market PDA account itself on `predict` (system-program CPI; the pot
+rides on top of the account's rent-exempt balance and is tracked by
+`pot_lamports`/`claimed_lamports` — payouts must never dip into rent).
+
+Payout rule on Settled: winners (prediction == outcome) split
+`pot_lamports` equally — `payout = pot_lamports / winner_count` where
+`winner_count` is `yes_count` or `no_count` per the outcome. Integer
+division; the remainder stays in the market and goes to the authority when
+the market is closed. If `winner_count == 0`, or the market is Void, every
+position may reclaim exactly its stake instead.
 
 Enums (u8):
 
@@ -71,13 +88,24 @@ Instructions:
 create_market(fixture_id: i64, template_id: u8, threshold: u8,
               odds_derived: bool, opening_sequence: u64,
               halftime_participant1_goals: u8, halftime_participant2_goals: u8,
-              opening_payload_hash: [u8; 32])
+              opening_payload_hash: [u8; 32], stake_lamports: u64)
   signer: authority (keeper). init Market. Requires threshold >
-  halftime total and template_id == 1.
+  halftime total, template_id == 1, and stake_lamports > 0.
 
 predict(prediction: u8)
-  signer: user (any wallet). init Position. Requires market.status == Open
-  and prediction <= 1. One position per (market, user) via PDA init.
+  signer: user (any wallet). init Position AND transfers
+  market.stake_lamports from user into the Market PDA. Requires
+  market.status == Open and prediction <= 1. One position per
+  (market, user) via PDA init. Increments yes_count/no_count and
+  pot_lamports.
+
+claim()
+  signer: anyone (permissionless crank — lamports always go to the
+  account matching position.user, passed as a mut UncheckedAccount
+  constrained by address). Market must be Settled or Void;
+  position.claimed must be false. Pays the payout rule above, marks
+  claimed = true, adds the paid amount to claimed_lamports. Rejects
+  losers of a settled market with winner_count > 0 (NothingToClaim).
 
 lock_market()
   signer: authority (has_one). Open -> Locked. Sets locked_at.
@@ -92,14 +120,18 @@ void_market()
   signer: authority. Open|Locked -> Void. Sets outcome = 2.
 
 close_position()
-  signer: authority. Market must be Settled or Void. Closes the Position
-  PDA, rent back to the position's recorded user.
+  signer: authority. Market must be Settled or Void. Requires the
+  position to owe nothing: position.claimed == true, OR it is a loser
+  of a settled market with winner_count > 0. Closes the Position PDA,
+  rent back to the position's recorded user.
 
 close_market()
   signer: authority. Market must be Settled or Void. Closes the Market
-  PDA, rent back to the authority. Close all positions first (their
-  seeds include the market key and close_position needs the market
-  account to verify finality).
+  PDA, remaining lamports (rent + unclaimed remainder) to the
+  authority. Close all positions first (their seeds include the market
+  key and close_position needs the market account to verify finality).
+  The demo sweep claims any unclaimed position (permissionless crank)
+  before closing it, so no payout can be swept away.
 ```
 
 All transitions enforced; anything else rejects. No re-settlement. The
@@ -122,6 +154,8 @@ export interface ChainMarket {
   address: string;          // base58
   status: "open" | "locked" | "settled" | "void";
   outcome?: "YES" | "NO" | "VOID";
+  stakeLamports: number;
+  potLamports: number;
   txs: { create?: string; lock?: string; settle?: string; void?: string };
 }
 
@@ -131,9 +165,12 @@ export interface ChainClient {
     openingSequence: number;
     halftimeParticipant1Goals: number; halftimeParticipant2Goals: number;
     openingPayloadHash: string;   // sha256 hex
+    stakeLamports: number;        // fixed stake per position (keeper-chosen)
   }): Promise<ChainMarket>;
   predict(wallet: "A" | "B", prediction: "YES" | "NO"):
     Promise<{ positionAddress: string; tx: string }>;
+  claim(wallet: "A" | "B"):
+    Promise<{ tx: string; payoutLamports: number }>;
   lockMarket(): Promise<{ tx: string }>;
   settleMarket(args: {
     outcome: "YES" | "NO"; settlementSequence: number;
@@ -159,7 +196,8 @@ Client → server:
 ```ts
 type ClientCommand =
   | { type: "start" }                                   // start/restart replay
-  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" };
+  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
+  | { type: "claim"; wallet: "A" | "B" };               // after settlement
 ```
 
 Server → client (every message is the whole state):
@@ -189,11 +227,16 @@ export interface DemoState {
     halftimeParticipant1Goals: number;
     halftimeParticipant2Goals: number;
     openingSequence: number;
+    stakeSol: number;           // fixed stake per position, in SOL (e.g. 0.1)
+    potSol: number;             // total staked, in SOL
     txs: { create?: string; lock?: string; settle?: string; void?: string };
   };
   positions: Array<{
     wallet: "A" | "B"; address: string;
     prediction: "YES" | "NO"; tx: string;
+    claimed: boolean;
+    payoutSol?: number;         // present once claimed (0 for a rejected/loser claim never happens — losers can't claim)
+    claimTx?: string;
   }>;
   verification?: { validated: boolean; summary: string; tx?: string };
   winners: string[];            // wallet labels, e.g. ["A"]

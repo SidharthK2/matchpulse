@@ -30,6 +30,8 @@ export const initialMockState: DemoState = {
     halftimeParticipant1Goals: 1,
     halftimeParticipant2Goals: 1,
     openingSequence: 30,
+    stakeSol: 0.1,
+    potSol: 0.2,
     txs: {
       create: "3rP8n6qJ1TZ9k2s5F4vXWc6oGmYtLh8dQeR7uAbNcVxK",
       lock: "5tKmZ2Fq9j7Yc1nR8dWvX3sHpLbA6oQeGmTr4uNyCwXz",
@@ -42,12 +44,14 @@ export const initialMockState: DemoState = {
       address: "AwaLLetAKeyPub111111111111111111111111111",
       prediction: "YES",
       tx: "2qA9nR4Kp8Xc1sT6vYdQ3mLbH7oFeZr5uJyNwCxKtWs",
+      claimed: false,
     },
     {
       wallet: "B",
       address: "BwaLLetBKeyPub222222222222222222222222222",
       prediction: "NO",
       tx: "4sB1nR8Kp2Xc9sT3vYdQ7mLbH1oFeZr9uJyNwCxKtYs",
+      claimed: false,
     },
   ],
   verification: {
@@ -128,6 +132,7 @@ export function applyMockCommand(
           address: fakeAddr,
           prediction: cmd.prediction,
           tx: fakeTx,
+          claimed: false,
         },
       ],
       timeline: [
@@ -135,6 +140,35 @@ export function applyMockCommand(
         {
           at: new Date().toISOString(),
           message: `Wallet ${cmd.wallet} predicted ${cmd.prediction}.`,
+        },
+      ],
+    };
+  }
+  if (cmd.type === "claim") {
+    const market = state.market;
+    if (!market) return state;
+    const position = state.positions.find((p) => p.wallet === cmd.wallet);
+    if (!position || position.claimed) return state;
+    const eligible =
+      market.status === "void" ||
+      (market.status === "settled" &&
+        (position.prediction === market.outcome || state.winners.length === 0));
+    if (!eligible) return state;
+    const payoutSol =
+      market.status === "void" ? market.stakeSol : market.potSol;
+    const fakeClaimTx = `MockClaimTx${Math.random().toString(36).slice(2, 12)}`;
+    return {
+      ...state,
+      positions: state.positions.map((p) =>
+        p.wallet === cmd.wallet
+          ? { ...p, claimed: true, payoutSol, claimTx: fakeClaimTx }
+          : p
+      ),
+      timeline: [
+        ...state.timeline,
+        {
+          at: new Date().toISOString(),
+          message: `Wallet ${cmd.wallet} claimed ${payoutSol} SOL.`,
         },
       ],
     };

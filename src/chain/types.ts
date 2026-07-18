@@ -40,6 +40,10 @@ export interface ChainMarket {
   address: string; // base58
   status: "open" | "locked" | "settled" | "void";
   outcome?: "YES" | "NO" | "VOID";
+  /** Fixed stake per position (lamports), set at market creation. */
+  stakeLamports: number;
+  /** Total staked so far (lamports) — stake * number of positions. */
+  potLamports: number;
   txs: { create?: string; lock?: string; settle?: string; void?: string };
 }
 
@@ -52,11 +56,18 @@ export interface ChainClient {
     halftimeParticipant1Goals: number;
     halftimeParticipant2Goals: number;
     openingPayloadHash: string; // sha256 hex
+    stakeLamports: number; // fixed stake per position (keeper-chosen)
   }): Promise<ChainMarket>;
   predict(
     wallet: "A" | "B",
     prediction: "YES" | "NO"
   ): Promise<{ positionAddress: string; tx: string }>;
+  /**
+   * Claim the wallet's payout after settlement (winner share, or refund on
+   * void / zero-winner markets). Permissionless crank on-chain; funds go to
+   * the position's recorded user regardless of who cranks.
+   */
+  claim(wallet: "A" | "B"): Promise<{ tx: string; payoutLamports: number }>;
   lockMarket(): Promise<{ tx: string }>;
   settleMarket(args: {
     outcome: "YES" | "NO";

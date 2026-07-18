@@ -15,3 +15,9 @@ export const ELIGIBLE_FIXTURE_IDS: ReadonlySet<string> = new Set([
 export function isFixtureEligible(fixtureId: string): boolean {
   return ELIGIBLE_FIXTURE_IDS.has(fixtureId);
 }
+
+/**
+ * Fixed stake per position (lamports) for demo markets — 0.1 SOL. The
+ * keeper passes this to createMarket; the program enforces it on predict.
+ */
+export const STAKE_LAMPORTS = 100_000_000;

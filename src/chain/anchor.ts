@@ -192,6 +192,8 @@ export class AnchorChainClient implements ChainClient {
   private fundingPromise: Promise<void> | undefined;
   private marketAddress: anchor.web3.PublicKey | undefined;
   private txs: ChainMarket["txs"] = {};
+  private stakeLamports = 0;
+  private potLamports = 0;
 
   constructor() {
     this.authority = loadOrCreateKeypair("hackathon-devnet.json");
@@ -236,16 +238,37 @@ export class AnchorChainClient implements ChainClient {
   /**
    * A Market PDA is deterministic per (fixture, template), so re-running the
    * demo against the same validator collides with the previous run's market.
-   * If a market already exists at the PDA and is Settled/Void, close its
-   * positions (rent back to the demo wallets) and then the market itself so
-   * create_market can re-init. A still-active (Open/Locked) market is never
-   * swept — that's a real conflict and surfaces as an error.
+   * If a market already exists at the PDA: an Open/Locked one is an orphan
+   * from a restarted run whose keeper is gone and can never settle — void it
+   * (the documented failure path; stakes become refundable). Then claim any
+   * unclaimed payout/refund for each position (funds go to the position's
+   * user), close the positions, and close the market so create_market can
+   * re-init.
    */
   private async sweepFinishedMarket(
     market: anchor.web3.PublicKey
   ): Promise<void> {
     const existing = await this.connection.getAccountInfo(market);
     if (!existing) return;
+
+    const marketAccounts = this.program.account as unknown as {
+      market: {
+        fetch(address: anchor.web3.PublicKey): Promise<{ status: number }>;
+      };
+    };
+    const { status } = await marketAccounts.market.fetch(market);
+    if (status === STATUS_OPEN || status === STATUS_LOCKED) {
+      await this.program.methods
+        .voidMarket()
+        .accountsPartial({ authority: this.authority.publicKey, market })
+        .rpc();
+      // eslint-disable-next-line no-console
+      console.log(
+        `AnchorChainClient: voided orphaned ${
+          status === STATUS_OPEN ? "open" : "locked"
+        } market ${market.toBase58()} from an aborted run (stakes refundable)`
+      );
+    }
 
     for (const keypair of [this.walletA, this.walletB]) {
       const position = positionPda(
@@ -255,6 +278,21 @@ export class AnchorChainClient implements ChainClient {
       );
       const positionInfo = await this.connection.getAccountInfo(position);
       if (!positionInfo) continue;
+      // Claim any unclaimed payout first (permissionless crank; funds go to
+      // the position's user) — close_position rejects unclaimed winners.
+      try {
+        await this.program.methods
+          .claim()
+          .accountsPartial({
+            signer: this.authority.publicKey,
+            market,
+            position,
+            user: keypair.publicKey,
+          })
+          .rpc();
+      } catch {
+        // NothingToClaim (loser) or already claimed — either way closable.
+      }
       await this.program.methods
         .closePosition()
         .accountsPartial({
@@ -294,6 +332,7 @@ export class AnchorChainClient implements ChainClient {
     halftimeParticipant1Goals: number;
     halftimeParticipant2Goals: number;
     openingPayloadHash: string;
+    stakeLamports: number;
   }): Promise<ChainMarket> {
     await this.ensureFunded();
 
@@ -311,7 +350,8 @@ export class AnchorChainClient implements ChainClient {
         new BN(args.openingSequence),
         args.halftimeParticipant1Goals,
         args.halftimeParticipant2Goals,
-        openingPayloadHash
+        openingPayloadHash,
+        new BN(args.stakeLamports)
       )
       .accountsPartial({
         authority: this.authority.publicKey,
@@ -321,10 +361,14 @@ export class AnchorChainClient implements ChainClient {
 
     this.marketAddress = market;
     this.txs = { create: tx };
+    this.stakeLamports = args.stakeLamports;
+    this.potLamports = 0;
 
     return {
       address: market.toBase58(),
       status: "open",
+      stakeLamports: this.stakeLamports,
+      potLamports: this.potLamports,
       txs: { ...this.txs },
     };
   }
@@ -353,7 +397,40 @@ export class AnchorChainClient implements ChainClient {
       .signers([keypair])
       .rpc();
 
+    this.potLamports += this.stakeLamports;
     return { positionAddress: position.toBase58(), tx };
+  }
+
+  /**
+   * Claims wallet A/B's payout. On-chain this is a permissionless crank —
+   * the authority signs as fee payer and the program pays the position's
+   * recorded user, so measuring the user's balance delta (they pay no fee)
+   * gives the exact payout.
+   */
+  async claim(
+    wallet: "A" | "B"
+  ): Promise<{ tx: string; payoutLamports: number }> {
+    const market = this.requireMarket("claim");
+    const keypair = wallet === "A" ? this.walletA : this.walletB;
+    const position = positionPda(
+      this.program.programId,
+      market,
+      keypair.publicKey
+    );
+
+    const before = await this.connection.getBalance(keypair.publicKey);
+    const tx = await this.program.methods
+      .claim()
+      .accountsPartial({
+        signer: this.authority.publicKey,
+        market,
+        position,
+        user: keypair.publicKey,
+      })
+      .rpc();
+    const after = await this.connection.getBalance(keypair.publicKey);
+
+    return { tx, payoutLamports: after - before };
   }
 
   async lockMarket(): Promise<{ tx: string }> {
@@ -459,6 +536,8 @@ export class AnchorChainClient implements ChainClient {
         fetch(address: anchor.web3.PublicKey): Promise<{
           status: number;
           outcome: number;
+          stakeLamports: { toNumber(): number };
+          potLamports: { toNumber(): number };
         }>;
       };
     };
@@ -473,6 +552,8 @@ export class AnchorChainClient implements ChainClient {
       address: this.marketAddress.toBase58(),
       status,
       outcome,
+      stakeLamports: account.stakeLamports.toNumber(),
+      potLamports: account.potLamports.toNumber(),
       txs: { ...this.txs },
     };
   }

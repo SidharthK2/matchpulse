@@ -52,6 +52,7 @@ const HALFTIME_P1_GOALS = 0;
 const HALFTIME_P2_GOALS = 1;
 const OPENING_SEQUENCE = new BN(478); // halftime_finalised Seq, per README
 const OPENING_PAYLOAD_HASH = Array.from(new Uint8Array(32).fill(9));
+const STAKE_LAMPORTS = new BN(100_000_000); // 0.1 SOL
 
 function marketPda(
   programId: anchor.web3.PublicKey,
@@ -169,7 +170,8 @@ describe("matchpulse settle_market_with_proof (real TxLINE proof)", () => {
         OPENING_SEQUENCE,
         HALFTIME_P1_GOALS,
         HALFTIME_P2_GOALS,
-        OPENING_PAYLOAD_HASH
+        OPENING_PAYLOAD_HASH,
+        STAKE_LAMPORTS
       )
       .accountsPartial({ authority, market: marketPdaAddr })
       .rpc();

@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { OddsObservation, ScoreUpdate } from "../txodds/types.ts";
 import { evaluateTrigger } from "../engine/trigger.ts";
+import { STAKE_LAMPORTS } from "../engine/config.ts";
 import {
   selectThreshold,
   type ThresholdSelection,
@@ -21,6 +22,9 @@ export interface PositionRecord {
   address: string;
   prediction: "YES" | "NO";
   tx: string;
+  claimed: boolean;
+  payoutLamports?: number;
+  claimTx?: string;
 }
 
 export interface VerificationResult {
@@ -196,6 +200,7 @@ export class Keeper extends EventEmitter {
       halftimeParticipant1Goals: update.participant1Goals,
       halftimeParticipant2Goals: update.participant2Goals,
       openingPayloadHash: update.rawPayloadHash,
+      stakeLamports: STAKE_LAMPORTS,
     });
 
     this.state.market = chainMarket;
@@ -314,10 +319,30 @@ export class Keeper extends EventEmitter {
       address: positionAddress,
       prediction,
       tx,
+      claimed: false,
     });
     this.log(
-      `Wallet ${wallet} predicted ${prediction} (position ${positionAddress}, tx ${tx})`
+      `Wallet ${wallet} staked ${
+        STAKE_LAMPORTS / 1e9
+      } SOL on ${prediction} (position ${positionAddress}, tx ${tx})`
     );
+    this.emit("change");
+  }
+
+  /** Claims the wallet's payout (winner share or refund) after settlement. */
+  async claim(wallet: "A" | "B"): Promise<void> {
+    const position = this.state.positions.find((p) => p.wallet === wallet);
+    if (!position) {
+      throw new Error(`Keeper: wallet ${wallet} has no position to claim`);
+    }
+    if (position.claimed) {
+      throw new Error(`Keeper: wallet ${wallet} already claimed`);
+    }
+    const { tx, payoutLamports } = await this.chain.claim(wallet);
+    position.claimed = true;
+    position.payoutLamports = payoutLamports;
+    position.claimTx = tx;
+    this.log(`Wallet ${wallet} claimed ${payoutLamports / 1e9} SOL (tx ${tx})`);
     this.emit("change");
   }
 }

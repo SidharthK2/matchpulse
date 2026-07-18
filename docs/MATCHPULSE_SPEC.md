@@ -199,7 +199,7 @@ Prediction values:
 1 = Yes
 ```
 
-There are no tokens, deposits, odds-based pricing, payouts, claims, or pooled funds in the MVP. Positions are proof-of-prediction records.
+**Stakes (v1.3):** each position stakes a fixed amount of SOL (0.1 SOL in the demo), escrowed in the Market PDA. Winners split the pot equally via a permissionless `claim`; void or zero-winner markets refund stakes. There is no odds-based pricing, no AMM, and no variable position sizing — the stake is flat and the split is equal.
 
 ## Authority model
 
@@ -305,10 +305,10 @@ No dashboards, market discovery, wallet portfolios, animations, or administratio
 
 The MVP does not include:
 
-- Real-money wagering
-- Token custody or payouts
+- Real-money wagering (stakes are devnet/local SOL with a flat 0.1 SOL size)
+- SPL-token custody
 - AMM or order book
-- Market pricing (odds calibrate the question, never user payouts)
+- Market pricing (odds calibrate the question; payouts are an equal pot split, never odds-priced)
 - AI
 - Multiple fixtures at once
 - Multiple market templates
@@ -345,6 +345,7 @@ Checked against [txoracle.json](https://github.com/txodds/tx-on-chain/blob/main/
 
 ## Changelog
 
+- **v1.3 (2026-07-18):** Stakes layer added (un-freezing the payouts non-goal in bounded form). `predict` escrows a flat 0.1 SOL stake into the Market PDA; new permissionless `claim` pays winners an equal pot split (refunds on Void or zero-winner markets); `close_position` refuses to close a position with an unclaimed payout; the demo sweep also voids orphaned Open/Locked markets from aborted runs so re-runs are always self-healing. Verified: 18 anchor tests incl. exact-payout assertion; full e2e with winner claiming 0.2 SOL on-chain.
 - **v1.2 (2026-07-18):** All three integration prerequisites completed. (1) Real TxLINE data captured for World Cup fixture 18237038 (France v Spain) via the devnet free-tier subscription flow — score replay, halftime odds, and stat-key-1/2 settlement proofs — and the demo replays it by default. (2) `settle_market_with_proof` implemented: permissionless CPI into txoracle `validate_stat_v2` with the strategy built on-chain from market state, proof pinned to the market's fixture/stat keys/period; keeper-submitted `settle_market` remains as fallback for proof-less fixtures. Verified end to end on a validator with the oracle program + daily-roots account cloned from devnet. (3) Odds replayability confirmed (`asOf` parameter) — enhanced trigger mode on real data. Empirical finding recorded: `validate_stat_v2` returns `bool`, no revert on false predicate.
 - **v1.1.1 (2026-07-18):** Added `close_market` / `close_position` instructions (authority-only, valid only on Settled/Void markets; rent returned to payer). Rent hygiene enabling demo re-runs on the same validator — the Market PDA is deterministic per fixture, so a finished market must be closed before the fixture can be replayed. Outcomes are final before closing is possible; lifecycle semantics unchanged.
 - **v1.1 (2026-07-18):** Template changed from "another goal before finalized" (H2 tension trigger, 20-second window) to "at least N goals" (halftime trigger, odds-calibrated threshold, lock at second-half kickoff). Motivation: static threshold makes both settlement predicates independent of on-chain opening state; window becomes minutes instead of 20 seconds; odds become load-bearing sponsor integration with a specified fallback (`N = halftimeTotal + 2`) so the demo never depends on odds replayability. Market PDA swaps `opening_*_goals` semantics for `threshold` + `odds_derived` + recorded halftime score. Odds-based triggers removed from non-goals (now in scope in this bounded form).

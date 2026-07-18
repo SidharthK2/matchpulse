@@ -150,6 +150,11 @@ export class Session extends EventEmitter {
     this.emit("change");
   }
 
+  async claim(wallet: "A" | "B"): Promise<void> {
+    await this.keeper.claim(wallet);
+    this.emit("change");
+  }
+
   buildDemoState(): DemoState {
     const keeperState = this.keeper.getState();
     const replayStatus = this.replay.getStatus();
@@ -169,6 +174,10 @@ export class Session extends EventEmitter {
         address: p.address,
         prediction: p.prediction,
         tx: p.tx,
+        claimed: p.claimed,
+        payoutSol:
+          p.payoutLamports !== undefined ? p.payoutLamports / 1e9 : undefined,
+        claimTx: p.claimTx,
       })),
       winners: [...keeperState.winners],
       timeline: [...keeperState.timeline],
@@ -195,6 +204,11 @@ export class Session extends EventEmitter {
         halftimeParticipant1Goals: keeperState.halftimeParticipant1Goals ?? 0,
         halftimeParticipant2Goals: keeperState.halftimeParticipant2Goals ?? 0,
         openingSequence: keeperState.openingSequence ?? 0,
+        stakeSol: keeperState.market.stakeLamports / 1e9,
+        // All stakes are equal, so the live pot is stake * positions.
+        potSol:
+          (keeperState.market.stakeLamports * keeperState.positions.length) /
+          1e9,
         txs: { ...keeperState.market.txs },
       };
     }

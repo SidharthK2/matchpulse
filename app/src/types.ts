@@ -13,7 +13,8 @@ export type MatchPhase =
 
 export type ClientCommand =
   | { type: "start" }
-  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" };
+  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
+  | { type: "claim"; wallet: "A" | "B" };
 
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
@@ -39,6 +40,8 @@ export interface DemoState {
     halftimeParticipant1Goals: number;
     halftimeParticipant2Goals: number;
     openingSequence: number;
+    stakeSol: number;
+    potSol: number;
     txs: { create?: string; lock?: string; settle?: string; void?: string };
   };
   positions: Array<{
@@ -46,6 +49,9 @@ export interface DemoState {
     address: string;
     prediction: "YES" | "NO";
     tx: string;
+    claimed: boolean;
+    payoutSol?: number;
+    claimTx?: string;
   }>;
   verification?: { validated: boolean; summary: string; tx?: string };
   winners: string[];

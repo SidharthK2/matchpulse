@@ -33,15 +33,35 @@ function WalletCard({
   wallet,
   state,
   onPredict,
+  onClaim,
 }: {
   wallet: "A" | "B";
   state: DemoState;
   onPredict: (wallet: "A" | "B", prediction: "YES" | "NO") => void;
+  onClaim: (wallet: "A" | "B") => void;
 }) {
   const position = state.positions.find((p) => p.wallet === wallet);
-  const marketOpen = state.market?.status === "open";
+  const market = state.market;
+  const marketOpen = market?.status === "open";
   const disabled = !marketOpen || !!position;
   const isWinner = state.winners.includes(wallet);
+
+  const canClaim =
+    !!position &&
+    !!market &&
+    !position.claimed &&
+    (market.status === "void" ||
+      (market.status === "settled" &&
+        (position.prediction === market.outcome ||
+          state.winners.length === 0)));
+
+  const isSettledLoser =
+    !!position &&
+    !!market &&
+    market.status === "settled" &&
+    !position.claimed &&
+    state.winners.length > 0 &&
+    position.prediction !== market.outcome;
 
   return (
     <Card className={cn(isWinner && "ring-2 ring-emerald-500")}>
@@ -58,16 +78,73 @@ function WalletCard({
       <CardContent>
         {position ? (
           <div className="flex flex-col gap-2">
-            <div
-              className={cn(
-                "text-2xl font-bold",
-                position.prediction === "YES" ? "text-emerald-400" : "text-red-400"
+            <div className="flex items-center gap-2.5">
+              <div
+                className={cn(
+                  "text-2xl font-bold",
+                  position.prediction === "YES"
+                    ? "text-emerald-400"
+                    : "text-red-400"
+                )}
+              >
+                {position.prediction}
+              </div>
+              {market && (
+                <span className="font-mono text-xs text-muted-foreground">
+                  staked {market.stakeSol} SOL
+                </span>
               )}
-            >
-              {position.prediction}
             </div>
-            <Ref value={position.address} kind="address" chainMode={state.chainMode} label="position" />
-            <Ref value={position.tx} kind="tx" chainMode={state.chainMode} label="tx" />
+            <Ref
+              value={position.address}
+              kind="address"
+              chainMode={state.chainMode}
+              label="position"
+            />
+            <Ref
+              value={position.tx}
+              kind="tx"
+              chainMode={state.chainMode}
+              label="tx"
+            />
+
+            {canClaim && (
+              <Button
+                className="mt-1 border-emerald-500 bg-emerald-500 text-black hover:bg-emerald-400"
+                onClick={() => onClaim(wallet)}
+              >
+                Claim
+              </Button>
+            )}
+
+            {position.claimed && (
+              <div className="flex flex-col gap-1.5">
+                <div
+                  className={cn(
+                    "font-mono text-sm font-semibold",
+                    market?.status === "void"
+                      ? "text-muted-foreground"
+                      : "text-emerald-400"
+                  )}
+                >
+                  {market?.status === "void"
+                    ? `refunded ${position.payoutSol} SOL`
+                    : `won ${position.payoutSol} SOL`}
+                </div>
+                {position.claimTx && (
+                  <Ref
+                    value={position.claimTx}
+                    kind="tx"
+                    chainMode={state.chainMode}
+                    label="claim tx"
+                  />
+                )}
+              </div>
+            )}
+
+            {isSettledLoser && (
+              <span className="text-sm text-muted-foreground">no payout</span>
+            )}
           </div>
         ) : (
           <div className="flex gap-2.5">
@@ -141,12 +218,18 @@ function App() {
         <h1 className="text-3xl font-bold tracking-tight">MatchPulse</h1>
         <div className="flex flex-wrap gap-2">
           {mock && (
-            <Badge variant="outline" className="border-amber-500 bg-amber-950/40 text-amber-400 uppercase">
+            <Badge
+              variant="outline"
+              className="border-amber-500 bg-amber-950/40 text-amber-400 uppercase"
+            >
               Mock mode
             </Badge>
           )}
           {state.chainMode === "memory" && (
-            <Badge variant="outline" className="border-sky-500 bg-sky-950/40 text-sky-400 uppercase">
+            <Badge
+              variant="outline"
+              className="border-sky-500 bg-sky-950/40 text-sky-400 uppercase"
+            >
               Memory mode
             </Badge>
           )}
@@ -225,7 +308,8 @@ function App() {
                   variant="outline"
                   className={cn(
                     "uppercase",
-                    market.outcome === "YES" && "border-emerald-500 text-emerald-400",
+                    market.outcome === "YES" &&
+                      "border-emerald-500 text-emerald-400",
                     market.outcome === "NO" && "border-red-500 text-red-400",
                     market.outcome === "VOID" && "text-muted-foreground"
                   )}
@@ -242,22 +326,51 @@ function App() {
               </span>
               <span>opening sequence: {market.openingSequence}</span>
             </div>
+            <div className="flex flex-wrap gap-5 font-mono text-sm text-muted-foreground">
+              <span>{market.stakeSol} SOL per position</span>
+              <span>pot {market.potSol} SOL</span>
+            </div>
             <Separator />
             <div className="flex flex-wrap gap-4">
-              <Ref value={market.address} kind="address" chainMode={state.chainMode} label="market" />
+              <Ref
+                value={market.address}
+                kind="address"
+                chainMode={state.chainMode}
+                label="market"
+              />
             </div>
             <div className="flex flex-wrap gap-4">
               {market.txs.create && (
-                <Ref value={market.txs.create} kind="tx" chainMode={state.chainMode} label="create" />
+                <Ref
+                  value={market.txs.create}
+                  kind="tx"
+                  chainMode={state.chainMode}
+                  label="create"
+                />
               )}
               {market.txs.lock && (
-                <Ref value={market.txs.lock} kind="tx" chainMode={state.chainMode} label="lock" />
+                <Ref
+                  value={market.txs.lock}
+                  kind="tx"
+                  chainMode={state.chainMode}
+                  label="lock"
+                />
               )}
               {market.txs.settle && (
-                <Ref value={market.txs.settle} kind="tx" chainMode={state.chainMode} label="settle" />
+                <Ref
+                  value={market.txs.settle}
+                  kind="tx"
+                  chainMode={state.chainMode}
+                  label="settle"
+                />
               )}
               {market.txs.void && (
-                <Ref value={market.txs.void} kind="tx" chainMode={state.chainMode} label="void" />
+                <Ref
+                  value={market.txs.void}
+                  kind="tx"
+                  chainMode={state.chainMode}
+                  label="void"
+                />
               )}
             </div>
           </CardContent>
@@ -268,12 +381,18 @@ function App() {
         <WalletCard
           wallet="A"
           state={state}
-          onPredict={(w, p) => send({ type: "predict", wallet: w, prediction: p })}
+          onPredict={(w, p) =>
+            send({ type: "predict", wallet: w, prediction: p })
+          }
+          onClaim={(w) => send({ type: "claim", wallet: w })}
         />
         <WalletCard
           wallet="B"
           state={state}
-          onPredict={(w, p) => send({ type: "predict", wallet: w, prediction: p })}
+          onPredict={(w, p) =>
+            send({ type: "predict", wallet: w, prediction: p })
+          }
+          onClaim={(w) => send({ type: "claim", wallet: w })}
         />
       </div>
 
@@ -298,7 +417,12 @@ function App() {
             </Badge>
             <p className="text-sm">{state.verification.summary}</p>
             {state.verification.tx && (
-              <Ref value={state.verification.tx} kind="tx" chainMode={state.chainMode} label="proof tx" />
+              <Ref
+                value={state.verification.tx}
+                kind="tx"
+                chainMode={state.chainMode}
+                label="proof tx"
+              />
             )}
           </CardContent>
         </Card>

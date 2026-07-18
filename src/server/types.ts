@@ -4,7 +4,8 @@ import type { MatchPhase } from "../txodds/types.ts";
 
 export type ClientCommand =
   | { type: "start" } // start/restart replay
-  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" };
+  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
+  | { type: "claim"; wallet: "A" | "B" }; // after settlement
 
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
@@ -30,6 +31,8 @@ export interface DemoState {
     halftimeParticipant1Goals: number;
     halftimeParticipant2Goals: number;
     openingSequence: number;
+    stakeSol: number; // fixed stake per position, in SOL
+    potSol: number; // total staked, in SOL
     txs: { create?: string; lock?: string; settle?: string; void?: string };
   };
   positions: Array<{
@@ -37,6 +40,9 @@ export interface DemoState {
     address: string;
     prediction: "YES" | "NO";
     tx: string;
+    claimed: boolean;
+    payoutSol?: number; // present once claimed
+    claimTx?: string;
   }>;
   verification?: { validated: boolean; summary: string; tx?: string };
   winners: string[]; // wallet labels, e.g. ["A"]

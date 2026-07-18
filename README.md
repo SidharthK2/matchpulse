@@ -13,9 +13,10 @@ Most prediction markets are created manually before a match and settled by an op
 1. **Detect** — a deterministic rule watches TxLINE score updates; the halftime record of an eligible fixture fires the trigger.
 2. **Calibrate** — TxLINE StablePrice consensus odds pick the question: the total-goals line nearest 50% implied probability becomes the threshold `N` ("Will the match finish with at least N goals?"). If no totals market is available, a specified fallback (`halftimeTotal + 2`) kicks in — odds enhance the market, they never block it.
 3. **Create** — a Market PDA is initialized on Solana, keyed deterministically by fixture and template.
-4. **Predict** — any wallet takes a YES/NO position (one per wallet, enforced by PDA init). Positions are proof-of-prediction records; no tokens, deposits, or payouts in this MVP.
+4. **Predict** — any wallet takes a YES/NO position (one per wallet, enforced by PDA init), staking a flat 0.1 SOL that is escrowed in the market account itself.
 5. **Lock** — the first second-half update locks the market.
-6. **Settle** — the final score settles the market, with the outcome recorded on-chain along with the settlement sequence and proof hash.
+6. **Settle** — the final score settles the market via an on-chain Merkle proof, with the outcome, settlement sequence, and proof hash recorded on-chain.
+7. **Claim** — winners split the pot equally through a permissionless `claim` instruction; the program pays the position's recorded owner, whoever cranks it. Void markets refund every stake.
 
 Every state transition is a visible on-chain transaction.
 
@@ -63,7 +64,8 @@ TxLINE payloads ──▶ adapter ──▶ normalized updates ──▶ keeper 
 
 - **Data: real.** The default replay is World Cup fixture 18237038 — **France v Spain, July 14 2026** (HT 0–1, final 0–2) — captured verbatim from TxLINE's historical API via their devnet free-tier subscription flow (`scripts/txline/`), including the halftime consensus odds (real totals market, line 2.5 → N=3) and the settlement Merkle proofs. Full provenance in `fixtures/captured/README.md`. The 1027-record stream is downsampled to 82 for demo pacing (every goal change kept, including a VAR reversal; original TxLINE sequence numbers preserved). Mock fixtures remain for offline tests (`pnpm demo:mock`).
 - **Settlement: trustless.** `settle_market_with_proof` CPIs into TxODDS' txoracle `validate_stat_v2` on-chain: the predicate strategy is built inside our program from stored market state (YES proves total goals `GreaterThan N−1`, NO proves `LessThan N`), the proof is pinned to the market's fixture ID and goal stat keys at full-match period, and settlement is permissionless — a valid proof is its own authorization. The demo validator clones the oracle program and its Solana-anchored daily score root from devnet, so the proof verified in the demo is the real one. Keeper-submitted `settle_market` remains only as the documented fallback for fixtures without a proof. Empirical note: `validate_stat_v2` returns `false` on a failed predicate (no revert); our program rejects `false` with `InvalidProof`.
-- **Not in scope** (deliberately — see the spec's non-goals): real-money wagering, payouts, AMMs, pricing, multiple fixtures/templates, production keeper decentralization.
+- **Stakes: real SOL moves.** Every position escrows a flat 0.1 SOL in the market account; winners split the pot equally via permissionless `claim` (exact-payout asserted in tests), void markets refund, and close instructions refuse to sweep unclaimed payouts.
+- **Not in scope** (deliberately — see the spec's non-goals): real-money wagering (local/devnet SOL only), odds-based pricing or AMMs, variable stakes, multiple fixtures/templates, production keeper decentralization.
 
 ## License
 

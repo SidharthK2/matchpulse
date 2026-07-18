@@ -97,6 +97,13 @@ function handleCommand(command: ClientCommand): void {
     });
     return;
   }
+  if (command.type === "claim") {
+    session.claim(command.wallet).catch((err) => {
+      // eslint-disable-next-line no-console
+      console.error(`claim(${command.wallet}) failed:`, err);
+    });
+    return;
+  }
 }
 
 httpServer.listen(PORT, () => {
