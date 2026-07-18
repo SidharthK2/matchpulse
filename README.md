@@ -2,7 +2,7 @@
 
 > When the whistle blows for halftime, a market opens.
 
-MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana — the market opens itself, proves its own outcome, and pays the winner. Built for the Solana × TxODDS World Cup hackathon.
+MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana — the market opens automatically, proves its own outcome on-chain, and pays the winner by code. Built for the Solana × TxODDS World Cup hackathon.
 
 ![MatchPulse demo — settled market](docs/assets/demo-settled.png)
 
