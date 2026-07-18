@@ -10,7 +10,7 @@ matchpulse = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f"
 
 [provider]
 cluster = "localnet"
-wallet = "~/repos/solana/matchpulse/.keys/hackathon-devnet.json"
+wallet = ".keys/hackathon-devnet.json"
 
 [scripts]
 test = "pnpm exec ts-mocha -p ./tsconfig.json -t 1000000 \"tests/**/*.ts\""

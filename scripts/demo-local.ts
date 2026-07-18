@@ -10,7 +10,7 @@
  * $HOME/.local/share/solana/install/active_release/bin the same way
  * CONTRACTS.md's "Anchor tests" convention does.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import * as anchor from "@anchor-lang/core";
@@ -33,6 +33,21 @@ const VALIDATOR_TIMEOUT_MS = 60_000;
 const DEPLOY_MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
 const DEPLOY_AIRDROP_LAMPORTS = 20 * anchor.web3.LAMPORTS_PER_SOL;
 const authorityKeyPath = join(process.cwd(), ".keys", "hackathon-devnet.json");
+
+// Fresh clones have no .keys/ (gitignored) — generate the demo authority
+// keypair on first run so `pnpm demo:local` works from a bare checkout.
+if (!existsSync(authorityKeyPath)) {
+  mkdirSync(join(process.cwd(), ".keys"), { recursive: true });
+  const generated = anchor.web3.Keypair.generate();
+  writeFileSync(
+    authorityKeyPath,
+    JSON.stringify(Array.from(generated.secretKey))
+  );
+  // eslint-disable-next-line no-console
+  console.log(
+    `Generated demo authority keypair at ${authorityKeyPath} (fresh clone)`
+  );
+}
 
 const solanaBin = `${process.env.HOME}/.local/share/solana/install/active_release/bin`;
 const pathWithSolana = `${solanaBin}:${process.env.PATH ?? ""}`;
@@ -140,6 +155,22 @@ async function ensureProgramDeployed(): Promise<void> {
   console.log(
     `Program ${PROGRAM_ID} not found on-chain — deploying with \`anchor deploy\`...`
   );
+  // Fresh clones have no target/ (gitignored) — build the program (and
+  // its IDL, which the anchor chain client reads at runtime) first.
+  const soPath = join(process.cwd(), "target", "deploy", "matchpulse.so");
+  const idlJsonPath = join(process.cwd(), "target", "idl", "matchpulse.json");
+  if (!existsSync(soPath) || !existsSync(idlJsonPath)) {
+    // eslint-disable-next-line no-console
+    console.log("target/ artifacts missing — running `anchor build` first...");
+    const build = spawnSync("anchor", ["build"], {
+      cwd: process.cwd(),
+      env: envWithSolana,
+      stdio: "inherit",
+    });
+    if (build.status !== 0) {
+      throw new Error(`anchor build failed with exit code ${build.status}`);
+    }
+  }
   const result = spawnSync("anchor", ["deploy"], {
     cwd: process.cwd(),
     env: envWithSolana,
