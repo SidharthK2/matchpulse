@@ -1,0 +1,80 @@
+{
+  "_comment": "MOCK fixture in our own invented raw shape — NOT a real TxLINE payload. Only src/txodds/ may know this shape; everything else consumes normalized ScoreUpdate. Default variant: finishes 2-1 (final total 3), which settles NO against the mock odds threshold N=4 (totals line 3.5). See fixtures/mock-replay-yes.json for the YES-settling variant (see fixtures/README-mock-variants for the selection mechanism, documented in src/txodds/mock.ts).",
+  "fixtureId": "60019900021",
+  "participant1": "Mockonia",
+  "participant2": "Fixturia",
+  "records": [
+    {
+      "seq": 1,
+      "occurredAt": "2026-07-04T15:55:00Z",
+      "statusId": 0,
+      "periodId": 0,
+      "participant1Goals": 0,
+      "participant2Goals": 0,
+      "eventLabel": "pre_match"
+    },
+    {
+      "seq": 2,
+      "occurredAt": "2026-07-04T16:00:00Z",
+      "statusId": 1,
+      "periodId": 1,
+      "participant1Goals": 0,
+      "participant2Goals": 0,
+      "eventLabel": "kickoff"
+    },
+    {
+      "seq": 3,
+      "occurredAt": "2026-07-04T16:12:30Z",
+      "statusId": 1,
+      "periodId": 1,
+      "participant1Goals": 1,
+      "participant2Goals": 0,
+      "eventLabel": "goal"
+    },
+    {
+      "seq": 4,
+      "occurredAt": "2026-07-04T16:38:10Z",
+      "statusId": 1,
+      "periodId": 1,
+      "participant1Goals": 1,
+      "participant2Goals": 1,
+      "eventLabel": "goal"
+    },
+    {
+      "seq": 5,
+      "occurredAt": "2026-07-04T16:46:00Z",
+      "statusId": 1,
+      "periodId": 2,
+      "participant1Goals": 1,
+      "participant2Goals": 1,
+      "eventLabel": "phase_change"
+    },
+    {
+      "seq": 6,
+      "occurredAt": "2026-07-04T17:02:00Z",
+      "statusId": 1,
+      "periodId": 3,
+      "participant1Goals": 1,
+      "participant2Goals": 1,
+      "eventLabel": "kickoff"
+    },
+    {
+      "seq": 7,
+      "occurredAt": "2026-07-04T17:29:45Z",
+      "statusId": 1,
+      "periodId": 3,
+      "participant1Goals": 2,
+      "participant2Goals": 1,
+      "eventLabel": "goal"
+    },
+    {
+      "seq": 8,
+      "occurredAt": "2026-07-04T17:48:00Z",
+      "statusId": 100,
+      "periodId": 100,
+      "participant1Goals": 2,
+      "participant2Goals": 1,
+      "eventLabel": "game_finalised"
+    }
+  ]
+}

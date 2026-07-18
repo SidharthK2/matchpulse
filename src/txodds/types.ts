@@ -1,37 +1,36 @@
 /**
- * INTERNAL normalized model — this is OUR shape, NOT the TxODDS schema.
+ * Normalized off-chain shapes — CONTRACTS.md section 1, verbatim.
  *
- * TxODDS payload structure, field names, auth, and transport are unknown
- * until the official hackathon documentation is available.
- *
- * TODO(hackathon): replace/extend once official TxODDS docs are in hand:
- *   - real field names + types of the feed payload
- *   - transport (REST poll / stream / websocket) and event framing
- *   - auth scheme
+ * Only this directory (src/txodds/) may know the raw TxLINE payload shapes.
+ * Everything else in MatchPulse (engine, keeper, server) consumes these
+ * normalized types and must never inspect a raw payload directly.
  */
-export interface NormalizedMatchUpdate {
-  externalMatchId: string;
+
+export type MatchPhase =
+  | "PRE"
+  | "H1"
+  | "HT"
+  | "H2"
+  | "FINAL"
+  | "ABANDONED"
+  | "OTHER";
+
+export interface ScoreUpdate {
+  fixtureId: string; // decimal string of TxLINE i64
   sequence: number;
   observedAt: string; // ISO-8601
-  status:
-    | "scheduled"
-    | "live"
-    | "provisional"
-    | "verified"
-    | "settled"
-    | "disputed";
-  homeScore?: number;
-  awayScore?: number;
-  /** sha256 hex of the exact raw payload bytes this update was derived from. */
-  rawPayloadHash: string;
+  phase: MatchPhase;
+  participant1Goals: number;
+  participant2Goals: number;
+  action: string; // free-form label, e.g. "goal", "phase_change", "game_finalised"
+  rawPayloadHash: string; // sha256 hex of exact raw payload bytes
 }
 
-/** On-chain status codes used by the settlement guard program. */
-export const ON_CHAIN_STATUS = {
-  scheduled: 0,
-  live: 1,
-  provisional: 2,
-  verified: 3,
-  settled: 4,
-  disputed: 5,
-} as const satisfies Record<NormalizedMatchUpdate["status"], number>;
+export interface OddsObservation {
+  fixtureId: string;
+  observedAt: string;
+  totalsLine: number; // e.g. 3.5
+  overImpliedPct: number; // de-margined, 0..100
+  underImpliedPct: number;
+  rawPayloadHash: string;
+}

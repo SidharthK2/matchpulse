@@ -3,22 +3,51 @@ import { AnchorError, BN, Program } from "@anchor-lang/core";
 import { assert } from "chai";
 import { Matchpulse } from "../target/types/matchpulse";
 
-// Status codes mirrored from the on-chain program:
-// 0 Scheduled, 1 Live, 2 Provisional, 3 Verified, 4 Settled, 5 Disputed.
-const STATUS_SCHEDULED = 0;
-const STATUS_PROVISIONAL = 2;
-const STATUS_INVALID = 9;
+// Status/outcome/prediction codes mirrored from the on-chain program.
+const STATUS_OPEN = 0;
+const STATUS_LOCKED = 1;
+const STATUS_SETTLED = 2;
 
-const MATCH_ID = new BN(20260718);
+const OUTCOME_YES = 1;
+const PREDICTION_NO = 0;
+const PREDICTION_YES = 1;
 
-// Deterministic 32-byte test hash: 0x01 repeated.
-const TEST_RESULT_HASH = Array.from(new Uint8Array(32).fill(1));
-const ZERO_HASH = Array.from(new Uint8Array(32));
+const FIXTURE_ID = new BN(20260718);
+const TEMPLATE_TOTAL_GOALS = 1;
+const THRESHOLD = 4; // halftime total (1) + 2, per fallback rule
+const HALFTIME_P1_GOALS = 1;
+const HALFTIME_P2_GOALS = 0;
+const OPENING_SEQUENCE = new BN(10);
+const SETTLEMENT_SEQUENCE = new BN(42);
 
-function matchPda(programId: anchor.web3.PublicKey, matchId: BN) {
-  // Seeds must byte-match the Rust side: [b"match", match_id.to_le_bytes()]
+// Deterministic 32-byte test hashes.
+const OPENING_PAYLOAD_HASH = Array.from(new Uint8Array(32).fill(1));
+const SETTLEMENT_PROOF_HASH = Array.from(new Uint8Array(32).fill(2));
+
+function marketPda(
+  programId: anchor.web3.PublicKey,
+  fixtureId: BN,
+  templateId: number
+) {
+  // Seeds must byte-match the Rust side:
+  // [b"market", fixture_id.to_le_bytes() (i64, 8 bytes), [template_id]]
   return anchor.web3.PublicKey.findProgramAddressSync(
-    [Buffer.from("match"), matchId.toArrayLike(Buffer, "le", 8)],
+    [
+      Buffer.from("market"),
+      fixtureId.toArrayLike(Buffer, "le", 8),
+      Buffer.from([templateId]),
+    ],
+    programId
+  );
+}
+
+function positionPda(
+  programId: anchor.web3.PublicKey,
+  market: anchor.web3.PublicKey,
+  user: anchor.web3.PublicKey
+) {
+  return anchor.web3.PublicKey.findProgramAddressSync(
+    [Buffer.from("position"), market.toBuffer(), user.toBuffer()],
     programId
   );
 }
@@ -38,96 +67,297 @@ function assertAnchorErrorCode(err: unknown, code: string) {
   assert.include(text, `Error Code: ${code}`, `expected ${code}, got: ${text}`);
 }
 
-describe("settlement guard (matchpulse)", () => {
+describe("matchpulse", () => {
   const provider = anchor.AnchorProvider.env();
   anchor.setProvider(provider);
 
-  const program = anchor.workspace
-    .matchpulse as Program<Matchpulse>;
+  const program = anchor.workspace.matchpulse as Program<Matchpulse>;
 
-  const [settlementPda, expectedBump] = matchPda(program.programId, MATCH_ID);
+  const authority = provider.wallet.publicKey;
+  const walletA = anchor.web3.Keypair.generate();
+  const walletB = anchor.web3.Keypair.generate();
 
-  before("fund the burner wallet on the local backend", async () => {
-    const sig = await provider.connection.requestAirdrop(
-      provider.wallet.publicKey,
-      10 * anchor.web3.LAMPORTS_PER_SOL
-    );
+  const [marketPdaAddr, marketBump] = marketPda(
+    program.programId,
+    FIXTURE_ID,
+    TEMPLATE_TOTAL_GOALS
+  );
+  const [positionAAddr] = positionPda(
+    program.programId,
+    marketPdaAddr,
+    walletA.publicKey
+  );
+  const [positionBAddr] = positionPda(
+    program.programId,
+    marketPdaAddr,
+    walletB.publicKey
+  );
+
+  before("fund the keeper and demo wallets on the local backend", async () => {
     const latest = await provider.connection.getLatestBlockhash();
-    await provider.connection.confirmTransaction({ signature: sig, ...latest });
+    for (const pubkey of [authority, walletA.publicKey, walletB.publicKey]) {
+      const sig = await provider.connection.requestAirdrop(
+        pubkey,
+        10 * anchor.web3.LAMPORTS_PER_SOL
+      );
+      await provider.connection.confirmTransaction({ signature: sig, ...latest });
+    }
   });
 
-  it("initializes a match settlement PDA", async () => {
-    await program.methods
-      .initializeMatch(MATCH_ID)
-      .accountsPartial({
-        authority: provider.wallet.publicKey,
-        settlement: settlementPda,
-      })
-      .rpc();
-
-    const state = await program.account.matchSettlement.fetch(settlementPda);
-    assert.ok(state.authority.equals(provider.wallet.publicKey));
-    assert.ok(state.matchId.eq(MATCH_ID));
-    assert.equal(state.status, STATUS_SCHEDULED);
-    assert.deepEqual(Array.from(state.resultHash), ZERO_HASH);
-    assert.ok(state.updatedAt.toNumber() > 0, "updatedAt should be set");
-    assert.equal(state.bump, expectedBump);
-  });
-
-  it("updates the settlement to provisional with a result hash", async () => {
-    const before = await program.account.matchSettlement.fetch(settlementPda);
-
-    await program.methods
-      .updateSettlement(STATUS_PROVISIONAL, TEST_RESULT_HASH)
-      .accountsPartial({
-        authority: provider.wallet.publicKey,
-        settlement: settlementPda,
-      })
-      .rpc();
-
-    const state = await program.account.matchSettlement.fetch(settlementPda);
-    assert.equal(state.status, STATUS_PROVISIONAL);
-    assert.deepEqual(Array.from(state.resultHash), TEST_RESULT_HASH);
-    assert.ok(
-      state.updatedAt.gte(before.updatedAt),
-      "timestamp must not go backwards"
+  it("rejects create_market when threshold does not exceed the halftime total", async () => {
+    const badFixtureId = new BN(999999);
+    const [badMarketPda] = marketPda(
+      program.programId,
+      badFixtureId,
+      TEMPLATE_TOTAL_GOALS
     );
-    assert.ok(state.matchId.eq(MATCH_ID), "matchId must be unchanged");
-  });
 
-  it("rejects an unsupported status value", async () => {
     try {
       await program.methods
-        .updateSettlement(STATUS_INVALID, TEST_RESULT_HASH)
+        .createMarket(
+          badFixtureId,
+          TEMPLATE_TOTAL_GOALS,
+          HALFTIME_P1_GOALS + HALFTIME_P2_GOALS, // threshold == halftime total
+          false,
+          OPENING_SEQUENCE,
+          HALFTIME_P1_GOALS,
+          HALFTIME_P2_GOALS,
+          OPENING_PAYLOAD_HASH
+        )
         .accountsPartial({
-          authority: provider.wallet.publicKey,
-          settlement: settlementPda,
+          authority,
+          market: badMarketPda,
         })
         .rpc();
-      assert.fail("expected InvalidStatus error");
+      assert.fail("expected InvalidThreshold error");
     } catch (err) {
-      assertAnchorErrorCode(err, "InvalidStatus");
+      assertAnchorErrorCode(err, "InvalidThreshold");
     }
-
-    const state = await program.account.matchSettlement.fetch(settlementPda);
-    assert.equal(state.status, STATUS_PROVISIONAL, "state must be unchanged");
   });
 
-  it("rejects an update signed by a non-authority", async () => {
-    const outsider = anchor.web3.Keypair.generate();
+  it("creates a market", async () => {
+    await program.methods
+      .createMarket(
+        FIXTURE_ID,
+        TEMPLATE_TOTAL_GOALS,
+        THRESHOLD,
+        false,
+        OPENING_SEQUENCE,
+        HALFTIME_P1_GOALS,
+        HALFTIME_P2_GOALS,
+        OPENING_PAYLOAD_HASH
+      )
+      .accountsPartial({
+        authority,
+        market: marketPdaAddr,
+      })
+      .rpc();
+
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.ok(market.authority.equals(authority));
+    assert.ok(market.fixtureId.eq(FIXTURE_ID));
+    assert.equal(market.templateId, TEMPLATE_TOTAL_GOALS);
+    assert.equal(market.status, STATUS_OPEN);
+    assert.equal(market.threshold, THRESHOLD);
+    assert.equal(market.oddsDerived, false);
+    assert.ok(market.openingSequence.eq(OPENING_SEQUENCE));
+    assert.equal(market.halftimeParticipant1Goals, HALFTIME_P1_GOALS);
+    assert.equal(market.halftimeParticipant2Goals, HALFTIME_P2_GOALS);
+    assert.ok(market.openedAt.toNumber() > 0);
+    assert.equal(market.lockedAt.toNumber(), 0);
+    assert.deepEqual(Array.from(market.openingPayloadHash), OPENING_PAYLOAD_HASH);
+    assert.equal(market.bump, marketBump);
+  });
+
+  it("rejects settle_market while the market is still Open", async () => {
+    const openFixtureId = new BN(20260719);
+    const [openMarketPda] = marketPda(
+      program.programId,
+      openFixtureId,
+      TEMPLATE_TOTAL_GOALS
+    );
+
+    await program.methods
+      .createMarket(
+        openFixtureId,
+        TEMPLATE_TOTAL_GOALS,
+        THRESHOLD,
+        false,
+        OPENING_SEQUENCE,
+        HALFTIME_P1_GOALS,
+        HALFTIME_P2_GOALS,
+        OPENING_PAYLOAD_HASH
+      )
+      .accountsPartial({
+        authority,
+        market: openMarketPda,
+      })
+      .rpc();
 
     try {
       await program.methods
-        .updateSettlement(STATUS_PROVISIONAL, TEST_RESULT_HASH)
+        .settleMarket(OUTCOME_YES, SETTLEMENT_SEQUENCE, SETTLEMENT_PROOF_HASH)
         .accountsPartial({
-          authority: outsider.publicKey,
-          settlement: settlementPda,
+          authority,
+          market: openMarketPda,
         })
-        .signers([outsider])
+        .rpc();
+      assert.fail("expected MarketNotLocked error");
+    } catch (err) {
+      assertAnchorErrorCode(err, "MarketNotLocked");
+    }
+  });
+
+  it("accepts a YES prediction from wallet A and a NO prediction from wallet B", async () => {
+    await program.methods
+      .predict(PREDICTION_YES)
+      .accountsPartial({
+        user: walletA.publicKey,
+        market: marketPdaAddr,
+        position: positionAAddr,
+      })
+      .signers([walletA])
+      .rpc();
+
+    await program.methods
+      .predict(PREDICTION_NO)
+      .accountsPartial({
+        user: walletB.publicKey,
+        market: marketPdaAddr,
+        position: positionBAddr,
+      })
+      .signers([walletB])
+      .rpc();
+
+    const positionA = await program.account.position.fetch(positionAAddr);
+    assert.ok(positionA.market.equals(marketPdaAddr));
+    assert.ok(positionA.user.equals(walletA.publicKey));
+    assert.equal(positionA.prediction, PREDICTION_YES);
+    assert.ok(positionA.submittedAt.toNumber() > 0);
+
+    const positionB = await program.account.position.fetch(positionBAddr);
+    assert.ok(positionB.user.equals(walletB.publicKey));
+    assert.equal(positionB.prediction, PREDICTION_NO);
+  });
+
+  it("rejects a second prediction from the same wallet", async () => {
+    try {
+      await program.methods
+        .predict(PREDICTION_NO)
+        .accountsPartial({
+          user: walletA.publicKey,
+          market: marketPdaAddr,
+          position: positionAAddr,
+        })
+        .signers([walletA])
+        .rpc();
+      assert.fail("expected the second predict to fail (PDA already in use)");
+    } catch (err) {
+      // Anchor's `init` constraint fails account creation directly (the
+      // account already exists), which surfaces as a raw send error rather
+      // than a program-defined AnchorError.
+      const text = [
+        (err as Error).message ?? "",
+        ...((err as { transactionLogs?: string[] }).transactionLogs ?? []),
+        ...((err as { logs?: string[] }).logs ?? []),
+      ].join("\n");
+      assert.match(text, /already in use|0x0|already been created/i);
+    }
+  });
+
+  it("rejects lock_market from a non-authority wallet", async () => {
+    try {
+      await program.methods
+        .lockMarket()
+        .accountsPartial({
+          authority: walletA.publicKey,
+          market: marketPdaAddr,
+        })
+        .signers([walletA])
         .rpc();
       assert.fail("expected UnauthorizedAuthority error");
     } catch (err) {
       assertAnchorErrorCode(err, "UnauthorizedAuthority");
     }
+  });
+
+  it("locks the market", async () => {
+    await program.methods
+      .lockMarket()
+      .accountsPartial({
+        authority,
+        market: marketPdaAddr,
+      })
+      .rpc();
+
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.equal(market.status, STATUS_LOCKED);
+    assert.ok(market.lockedAt.toNumber() > 0);
+  });
+
+  it("rejects a prediction after the market is locked", async () => {
+    const walletC = anchor.web3.Keypair.generate();
+    const sig = await provider.connection.requestAirdrop(
+      walletC.publicKey,
+      10 * anchor.web3.LAMPORTS_PER_SOL
+    );
+    const latest = await provider.connection.getLatestBlockhash();
+    await provider.connection.confirmTransaction({ signature: sig, ...latest });
+
+    const [positionCAddr] = positionPda(
+      program.programId,
+      marketPdaAddr,
+      walletC.publicKey
+    );
+
+    try {
+      await program.methods
+        .predict(PREDICTION_YES)
+        .accountsPartial({
+          user: walletC.publicKey,
+          market: marketPdaAddr,
+          position: positionCAddr,
+        })
+        .signers([walletC])
+        .rpc();
+      assert.fail("expected MarketNotOpen error");
+    } catch (err) {
+      assertAnchorErrorCode(err, "MarketNotOpen");
+    }
+  });
+
+  it("rejects settle_market from a non-authority wallet", async () => {
+    try {
+      await program.methods
+        .settleMarket(OUTCOME_YES, SETTLEMENT_SEQUENCE, SETTLEMENT_PROOF_HASH)
+        .accountsPartial({
+          authority: walletA.publicKey,
+          market: marketPdaAddr,
+        })
+        .signers([walletA])
+        .rpc();
+      assert.fail("expected UnauthorizedAuthority error");
+    } catch (err) {
+      assertAnchorErrorCode(err, "UnauthorizedAuthority");
+    }
+  });
+
+  it("settles the market as YES", async () => {
+    await program.methods
+      .settleMarket(OUTCOME_YES, SETTLEMENT_SEQUENCE, SETTLEMENT_PROOF_HASH)
+      .accountsPartial({
+        authority,
+        market: marketPdaAddr,
+      })
+      .rpc();
+
+    const market = await program.account.market.fetch(marketPdaAddr);
+    assert.equal(market.status, STATUS_SETTLED);
+    assert.equal(market.outcome, OUTCOME_YES);
+    assert.ok(market.settlementSequence.eq(SETTLEMENT_SEQUENCE));
+    assert.deepEqual(
+      Array.from(market.settlementProofHash),
+      SETTLEMENT_PROOF_HASH
+    );
   });
 });

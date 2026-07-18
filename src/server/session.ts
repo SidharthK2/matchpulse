@@ -1,0 +1,170 @@
+import { EventEmitter } from "node:events";
+import {
+  loadMockOdds,
+  loadMockReplay,
+  type MockReplayVariant,
+} from "../txodds/mock.ts";
+import { ReplayDriver } from "../engine/replay.ts";
+import { Keeper } from "../keeper/keeper.ts";
+import type { ChainClient } from "../chain/types.ts";
+import type { ScoreUpdate } from "../txodds/types.ts";
+import type { DemoState } from "./types.ts";
+
+export interface SessionOptions {
+  /** Factory so each start() gets a fresh ChainClient (memory mode: one market per run). */
+  chainClientFactory: () => ChainClient;
+  chainMode: "memory" | "anchor";
+  cluster?: string;
+  mockVariant?: MockReplayVariant;
+  /** Milliseconds between emitted replay updates. */
+  paceMs?: number;
+  /** How long the replay holds at HT after the keeper has reacted, before auto-resuming. */
+  htHoldMs?: number;
+}
+
+/**
+ * Orchestrates one demo run: replay -> keeper -> chain client, per
+ * CONTRACTS.md section 4. Wraps the pieces the engine/keeper/chain modules
+ * provide into a single object the WS server can drive: start(), predict(),
+ * and a "change" event whenever the derived DemoState should be re-pushed.
+ */
+export class Session extends EventEmitter {
+  private readonly options: SessionOptions;
+  private readonly fixture: {
+    fixtureId: string;
+    participant1: string;
+    participant2: string;
+  };
+
+  private chain: ChainClient;
+  private keeper: Keeper;
+  private replay: ReplayDriver;
+  private latestUpdate: ScoreUpdate | undefined;
+  private pendingUpdate: Promise<void> = Promise.resolve();
+
+  constructor(options: SessionOptions) {
+    super();
+    this.options = options;
+
+    const { fixtureId, participant1, participant2 } = loadMockReplay(
+      options.mockVariant
+    );
+    this.fixture = { fixtureId, participant1, participant2 };
+
+    this.chain = options.chainClientFactory();
+    this.keeper = new Keeper(this.chain, loadMockOdds());
+    this.replay = this.buildReplayDriver();
+    this.wireReplay();
+  }
+
+  private buildReplayDriver(): ReplayDriver {
+    const { updates } = loadMockReplay(this.options.mockVariant);
+    return new ReplayDriver(updates, {
+      paceMs: this.options.paceMs,
+      pauseAtPhase: "HT",
+      autoResumeMs: undefined, // resume is driven explicitly once the keeper reacts (see wireReplay)
+    });
+  }
+
+  private wireReplay(): void {
+    this.replay.on("update", (update: ScoreUpdate) => {
+      this.latestUpdate = update;
+      this.pendingUpdate = this.keeper.handleUpdate(update).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("keeper.handleUpdate failed:", err);
+      });
+      this.emit("change");
+    });
+
+    this.replay.on("paused", () => {
+      // Let the keeper finish reacting to the HT update (creating the
+      // market) before starting the hold window, then auto-resume so the
+      // demo (and the smoke test) never depends on someone remembering to
+      // call resume().
+      void this.pendingUpdate.then(() => {
+        this.emit("change");
+        setTimeout(() => this.replay.resume(), this.options.htHoldMs ?? 0);
+      });
+    });
+
+    this.replay.on("resumed", () => this.emit("change"));
+    this.replay.on("finished", () => this.emit("change"));
+  }
+
+  /** Starts (or restarts) the demo: fresh chain client, fresh keeper, replay from the top. */
+  start(): void {
+    // Kill the previous driver first: its "update" handler resolves
+    // this.keeper dynamically, so a still-ticking old replay would feed
+    // stale updates into the fresh keeper on a mid-run restart.
+    this.replay.stop();
+    this.replay.removeAllListeners();
+    this.chain = this.options.chainClientFactory();
+    this.keeper = new Keeper(this.chain, loadMockOdds());
+    this.latestUpdate = undefined;
+    this.replay = this.buildReplayDriver();
+    this.wireReplay();
+    this.replay.start();
+    this.emit("change");
+  }
+
+  async predict(wallet: "A" | "B", prediction: "YES" | "NO"): Promise<void> {
+    await this.keeper.predict(wallet, prediction);
+    this.emit("change");
+  }
+
+  buildDemoState(): DemoState {
+    const keeperState = this.keeper.getState();
+    const replayStatus = this.replay.getStatus();
+
+    const state: DemoState = {
+      fixture: this.fixture,
+      replay: {
+        status: replayStatus === "paused" ? "playing" : replayStatus,
+        lastSequence: this.latestUpdate?.sequence ?? 0,
+        phase: this.latestUpdate?.phase ?? "PRE",
+        participant1Goals: this.latestUpdate?.participant1Goals ?? 0,
+        participant2Goals: this.latestUpdate?.participant2Goals ?? 0,
+      },
+      trigger: { ...keeperState.trigger },
+      positions: keeperState.positions.map((p) => ({
+        wallet: p.wallet,
+        address: p.address,
+        prediction: p.prediction,
+        tx: p.tx,
+      })),
+      winners: [...keeperState.winners],
+      timeline: [...keeperState.timeline],
+      chainMode: this.options.chainMode,
+    };
+
+    if (this.options.cluster) state.cluster = this.options.cluster;
+
+    if (keeperState.threshold) {
+      state.threshold = {
+        n: keeperState.threshold.n,
+        oddsDerived: keeperState.threshold.oddsDerived,
+        oddsLine: keeperState.threshold.oddsLine,
+        overImpliedPct: keeperState.threshold.overImpliedPct,
+      };
+    }
+
+    if (keeperState.market && keeperState.threshold) {
+      state.market = {
+        address: keeperState.market.address,
+        status: keeperState.market.status,
+        question: `Will the match finish with at least ${keeperState.threshold.n} goals?`,
+        outcome: keeperState.market.outcome,
+        halftimeParticipant1Goals: keeperState.halftimeParticipant1Goals ?? 0,
+        halftimeParticipant2Goals: keeperState.halftimeParticipant2Goals ?? 0,
+        openingSequence: keeperState.openingSequence ?? 0,
+        txs: { ...keeperState.market.txs },
+      };
+    }
+
+    if (keeperState.verification) {
+      state.verification = { ...keeperState.verification };
+    }
+
+    return state;
+  }
+}

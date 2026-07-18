@@ -1,0 +1,40 @@
+{
+  "_comment": "MOCK odds payload in our own invented raw shape — NOT a real TxLINE StablePrice payload. Only src/txodds/ may know this shape. Mirrors the TxLINE hint that totals-market presence is fixture-specific and odds parsing must inspect SuperOddsType/MarketParameters dynamically: this payload deliberately mixes a non-totals market with several totals lines so the adapter has to filter rather than assume. Nearest-to-50% line is 3.5 (over 47.5% / under 52.5%), so N = ceil(3.5) = 4 for both mock-replay.json (finishes 2-1, total 3 -> NO) and mock-replay-yes.json (finishes 3-1, total 4 -> YES).",
+  "fixtureId": "60019900021",
+  "capturedAt": "2026-07-04T16:46:05Z",
+  "markets": [
+    {
+      "superOddsType": "MATCH_WINNER",
+      "marketParameters": {},
+      "prices": [
+        { "outcome": "PARTICIPANT_1", "impliedProbabilityPct": 38.0 },
+        { "outcome": "DRAW", "impliedProbabilityPct": 27.0 },
+        { "outcome": "PARTICIPANT_2", "impliedProbabilityPct": 35.0 }
+      ]
+    },
+    {
+      "superOddsType": "TOTALS_FULL_MATCH",
+      "marketParameters": { "line": 2.5 },
+      "prices": [
+        { "outcome": "OVER", "impliedProbabilityPct": 61.0 },
+        { "outcome": "UNDER", "impliedProbabilityPct": 39.0 }
+      ]
+    },
+    {
+      "superOddsType": "TOTALS_FULL_MATCH",
+      "marketParameters": { "line": 3.5 },
+      "prices": [
+        { "outcome": "OVER", "impliedProbabilityPct": 47.5 },
+        { "outcome": "UNDER", "impliedProbabilityPct": 52.5 }
+      ]
+    },
+    {
+      "superOddsType": "TOTALS_FULL_MATCH",
+      "marketParameters": { "line": 4.5 },
+      "prices": [
+        { "outcome": "OVER", "impliedProbabilityPct": 30.0 },
+        { "outcome": "UNDER", "impliedProbabilityPct": 70.0 }
+      ]
+    }
+  ]
+}

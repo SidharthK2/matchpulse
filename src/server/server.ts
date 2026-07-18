@@ -1,0 +1,105 @@
+import { createServer } from "node:http";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocket, WebSocketServer } from "ws";
+import { Session } from "./session.ts";
+import { serveStatic } from "./static.ts";
+import { InMemoryChainClient } from "../chain/memory.ts";
+import { AnchorChainClient } from "../chain/anchor.ts";
+import type { ChainClient } from "../chain/types.ts";
+import type { ClientCommand } from "./types.ts";
+
+/**
+ * MatchPulse demo server — CONTRACTS.md section 4. HTTP + WebSocket on port
+ * 8787. `GET /` serves the built UI (app/dist), falling back to a minimal
+ * placeholder page when it doesn't exist yet. WS endpoint at `/ws` pushes
+ * the full DemoState snapshot on connect and after every state change.
+ *
+ * Run with: pnpm demo:mock
+ */
+
+const PORT = 8787;
+const here = dirname(fileURLToPath(import.meta.url));
+const appDistDir = join(here, "..", "..", "app", "dist");
+
+const mockVariant =
+  process.env.MATCHPULSE_MOCK_VARIANT === "yes" ? "yes" : "default";
+const paceMs = Number(process.env.MATCHPULSE_PACE_MS ?? 500);
+const htHoldMs = Number(process.env.MATCHPULSE_HT_HOLD_MS ?? 5000);
+
+const chainMode: "memory" | "anchor" =
+  process.env.MATCHPULSE_CHAIN === "anchor" ? "anchor" : "memory";
+const cluster = "http://localhost:8899";
+const chainClientFactory: () => ChainClient =
+  chainMode === "anchor"
+    ? () => new AnchorChainClient()
+    : () => new InMemoryChainClient();
+
+const session = new Session({
+  chainClientFactory,
+  chainMode,
+  cluster: chainMode === "anchor" ? cluster : undefined,
+  mockVariant,
+  paceMs,
+  htHoldMs,
+});
+
+const httpServer = createServer((req, res) => {
+  serveStatic(appDistDir, req, res);
+});
+
+const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+
+function broadcast(): void {
+  const payload = JSON.stringify(session.buildDemoState());
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) client.send(payload);
+  }
+}
+
+session.on("change", broadcast);
+
+wss.on("connection", (ws) => {
+  ws.send(JSON.stringify(session.buildDemoState()));
+
+  ws.on("message", (data) => {
+    let command: ClientCommand;
+    try {
+      command = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    handleCommand(command);
+  });
+});
+
+function handleCommand(command: ClientCommand): void {
+  if (command.type === "start") {
+    session.start();
+    return;
+  }
+  if (command.type === "predict") {
+    session.predict(command.wallet, command.prediction).catch((err) => {
+      // eslint-disable-next-line no-console
+      console.error(
+        `predict(${command.wallet}, ${command.prediction}) failed:`,
+        err
+      );
+    });
+    return;
+  }
+}
+
+httpServer.listen(PORT, () => {
+  // eslint-disable-next-line no-console
+  console.log(
+    `MatchPulse demo server (${chainMode} mode, mock variant "${mockVariant}") listening on http://localhost:${PORT}`
+  );
+  // eslint-disable-next-line no-console
+  console.log(`WebSocket endpoint: ws://localhost:${PORT}/ws`);
+  if (!existsSync(appDistDir)) {
+    // eslint-disable-next-line no-console
+    console.log("app/dist not found — serving placeholder page at /");
+  }
+});

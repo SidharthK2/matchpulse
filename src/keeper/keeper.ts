@@ -1,0 +1,293 @@
+import { EventEmitter } from "node:events";
+import type { OddsObservation, ScoreUpdate } from "../txodds/types.ts";
+import { evaluateTrigger } from "../engine/trigger.ts";
+import {
+  selectThreshold,
+  type ThresholdSelection,
+} from "../engine/threshold.ts";
+import type { ChainClient, ChainMarket } from "../chain/types.ts";
+
+export interface TimelineEvent {
+  at: string;
+  message: string;
+}
+
+export interface PositionRecord {
+  wallet: "A" | "B";
+  address: string;
+  prediction: "YES" | "NO";
+  tx: string;
+}
+
+export interface VerificationResult {
+  validated: boolean;
+  summary: string;
+  tx?: string;
+}
+
+export interface KeeperState {
+  lastProcessedSequence: number;
+  trigger: { fired: boolean; firedAtSequence?: number };
+  threshold?: ThresholdSelection;
+  market?: ChainMarket;
+  halftimeParticipant1Goals?: number;
+  halftimeParticipant2Goals?: number;
+  openingSequence?: number;
+  lockedAtSequence?: number;
+  positions: PositionRecord[];
+  verification?: VerificationResult;
+  winners: string[];
+  timeline: TimelineEvent[];
+}
+
+function initialState(): KeeperState {
+  return {
+    lastProcessedSequence: 0,
+    trigger: { fired: false },
+    positions: [],
+    winners: [],
+    timeline: [],
+  };
+}
+
+/**
+ * Keeper state machine (MATCHPULSE_SPEC.md "Deterministic opportunity rule" /
+ * "Market timing" / "Settlement rule"):
+ *
+ *   HT update, trigger conditions met -> select threshold -> createMarket
+ *   first H2 update -> lockMarket
+ *   FINAL update -> compute outcome (finalTotal >= N ? YES : NO) -> settleMarket
+ *   ABANDONED update -> voidMarket
+ *
+ * Consumes normalized ScoreUpdates one at a time via handleUpdate(); talks to
+ * chain state only through the injected ChainClient (never Anchor directly).
+ * Emits "change" whenever KeeperState mutates, so the server can push a
+ * fresh DemoState snapshot.
+ */
+export class Keeper extends EventEmitter {
+  private readonly chain: ChainClient;
+  private readonly oddsObservations: OddsObservation[];
+  private state: KeeperState = initialState();
+
+  constructor(chain: ChainClient, oddsObservations: OddsObservation[]) {
+    super();
+    this.chain = chain;
+    this.oddsObservations = oddsObservations;
+  }
+
+  getState(): KeeperState {
+    // Shallow-ish defensive copy so callers can't mutate internal state.
+    return {
+      ...this.state,
+      trigger: { ...this.state.trigger },
+      threshold: this.state.threshold ? { ...this.state.threshold } : undefined,
+      market: this.state.market
+        ? { ...this.state.market, txs: { ...this.state.market.txs } }
+        : undefined,
+      positions: [...this.state.positions],
+      timeline: [...this.state.timeline],
+      winners: [...this.state.winners],
+    };
+  }
+
+  reset(): void {
+    this.state = initialState();
+    this.emit("change");
+  }
+
+  private log(message: string): void {
+    this.state.timeline.push({ at: new Date().toISOString(), message });
+  }
+
+  async handleUpdate(update: ScoreUpdate): Promise<void> {
+    const marketExists = this.state.market !== undefined;
+    const halftimeTotal = update.participant1Goals + update.participant2Goals;
+
+    if (!this.state.trigger.fired) {
+      const fires = evaluateTrigger(update, {
+        lastProcessedSequence: this.state.lastProcessedSequence,
+        marketExists,
+      });
+      if (fires) {
+        await this.guarded("Market creation", () =>
+          this.fireTriggerAndCreateMarket(update, halftimeTotal)
+        );
+      }
+    }
+
+    if (
+      update.phase === "H2" &&
+      this.state.market &&
+      this.state.market.status === "open" &&
+      this.state.lockedAtSequence === undefined
+    ) {
+      await this.guarded("Market lock", () => this.lockMarket(update));
+    }
+
+    if (
+      update.phase === "FINAL" &&
+      this.state.market &&
+      this.state.market.status === "locked"
+    ) {
+      await this.guarded("Settlement", () => this.settleFromFinal(update));
+    } else if (
+      update.phase === "ABANDONED" &&
+      this.state.market &&
+      (this.state.market.status === "open" ||
+        this.state.market.status === "locked")
+    ) {
+      await this.guarded("Void", () => this.voidFromAbandonment());
+    }
+
+    this.state.lastProcessedSequence = update.sequence;
+    this.emit("change");
+  }
+
+  /**
+   * Chain actions can fail for reasons the demo operator must see in the UI
+   * (e.g. re-running against a validator where the Market PDA already exists
+   * — one market per fixture, so a re-run needs a validator reset). Surface
+   * the failure in the timeline instead of only on the console, and don't
+   * let it kill update processing.
+   */
+  private async guarded(label: string, fn: () => Promise<void>): Promise<void> {
+    try {
+      await fn();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.log(`${label} FAILED: ${message}`);
+      // eslint-disable-next-line no-console
+      console.error(`Keeper: ${label} failed:`, err);
+    }
+  }
+
+  private async fireTriggerAndCreateMarket(
+    update: ScoreUpdate,
+    halftimeTotal: number
+  ): Promise<void> {
+    this.state.trigger = { fired: true, firedAtSequence: update.sequence };
+    this.log(
+      `Halftime trigger fired at sequence ${update.sequence} (score ${update.participant1Goals}-${update.participant2Goals})`
+    );
+
+    const selection = selectThreshold(this.oddsObservations, halftimeTotal);
+    this.state.threshold = selection;
+    this.log(
+      selection.oddsDerived
+        ? `Threshold selected: N=${selection.n} (odds-derived, line ${selection.oddsLine}, over-implied ${selection.overImpliedPct}%)`
+        : `Threshold selected: N=${selection.n} (fallback: halftimeTotal + 2)`
+    );
+
+    const chainMarket = await this.chain.createMarket({
+      fixtureId: update.fixtureId,
+      threshold: selection.n,
+      oddsDerived: selection.oddsDerived,
+      openingSequence: update.sequence,
+      halftimeParticipant1Goals: update.participant1Goals,
+      halftimeParticipant2Goals: update.participant2Goals,
+      openingPayloadHash: update.rawPayloadHash,
+    });
+
+    this.state.market = chainMarket;
+    this.state.halftimeParticipant1Goals = update.participant1Goals;
+    this.state.halftimeParticipant2Goals = update.participant2Goals;
+    this.state.openingSequence = update.sequence;
+    this.log(
+      `Market created at ${chainMarket.address} (tx ${chainMarket.txs.create})`
+    );
+  }
+
+  private async lockMarket(update: ScoreUpdate): Promise<void> {
+    const { tx } = await this.chain.lockMarket();
+    const market = this.state.market!;
+    this.state.market = {
+      ...market,
+      status: "locked",
+      txs: { ...market.txs, lock: tx },
+    };
+    this.state.lockedAtSequence = update.sequence;
+    this.log(
+      `Market locked at second-half kickoff, sequence ${update.sequence} (tx ${tx})`
+    );
+  }
+
+  private async settleFromFinal(update: ScoreUpdate): Promise<void> {
+    const finalTotal = update.participant1Goals + update.participant2Goals;
+    const n = this.state.threshold!.n;
+    const outcome: "YES" | "NO" = finalTotal >= n ? "YES" : "NO";
+
+    this.log(
+      `Final record received (sequence ${update.sequence}): total ${finalTotal} vs N=${n} -> ${outcome}`
+    );
+
+    const { tx } = await this.chain.settleMarket({
+      outcome,
+      settlementSequence: update.sequence,
+      settlementProofHash: update.rawPayloadHash,
+    });
+
+    const market = this.state.market!;
+    this.state.market = {
+      ...market,
+      status: "settled",
+      outcome,
+      txs: { ...market.txs, settle: tx },
+    };
+    this.state.verification = {
+      validated: true,
+      summary: `TxLINE final total ${finalTotal} validated against threshold ${n} -> ${outcome}`,
+      tx,
+    };
+    this.state.winners = this.computeWinners(outcome);
+    this.log(
+      `Market settled: ${outcome} (tx ${tx}); winners: ${
+        this.state.winners.join(", ") || "none"
+      }`
+    );
+  }
+
+  private async voidFromAbandonment(): Promise<void> {
+    const { tx } = await this.chain.voidMarket();
+    const market = this.state.market!;
+    this.state.market = {
+      ...market,
+      status: "void",
+      outcome: "VOID",
+      txs: { ...market.txs, void: tx },
+    };
+    this.state.verification = {
+      validated: false,
+      summary:
+        "Fixture abandoned/cancelled — no valid final TxLINE proof; market voided",
+      tx,
+    };
+    this.state.winners = [];
+    this.log(`Market voided due to abandonment (tx ${tx})`);
+  }
+
+  private computeWinners(outcome: "YES" | "NO"): string[] {
+    return this.state.positions
+      .filter((p) => p.prediction === outcome)
+      .map((p) => p.wallet);
+  }
+
+  async predict(wallet: "A" | "B", prediction: "YES" | "NO"): Promise<void> {
+    if (!this.state.market) {
+      throw new Error("Keeper: cannot predict, no market has been created yet");
+    }
+    const { positionAddress, tx } = await this.chain.predict(
+      wallet,
+      prediction
+    );
+    this.state.positions.push({
+      wallet,
+      address: positionAddress,
+      prediction,
+      tx,
+    });
+    this.log(
+      `Wallet ${wallet} predicted ${prediction} (position ${positionAddress}, tx ${tx})`
+    );
+    this.emit("change");
+  }
+}

@@ -1,0 +1,155 @@
+import type { ChainClient, ChainMarket } from "./types.ts";
+
+/**
+ * In-memory ChainClient implementation used by engine smoke tests and mock
+ * demo mode (`pnpm demo:mock`). Enforces the same status-transition rules as
+ * the on-chain program (CONTRACTS.md section 2):
+ *
+ *   Open -> Locked
+ *   Locked -> Settled
+ *   Open -> Void
+ *   Locked -> Void
+ *
+ * No regression or re-settlement. Addresses and transaction signatures are
+ * deterministic fabrications, clearly prefixed "mem-" so nothing downstream
+ * can mistake them for real Solana addresses/signatures.
+ */
+export class InMemoryChainClient implements ChainClient {
+  private market: ChainMarket | undefined;
+  private readonly positions = new Map<
+    "A" | "B",
+    { positionAddress: string; tx: string }
+  >();
+  private counter = 0;
+  private fixtureId: string | undefined;
+  private openingSequence: number | undefined;
+
+  private nextId(label: string): string {
+    this.counter += 1;
+    return `mem-${label}-${this.counter}`;
+  }
+
+  private requireMarket(action: string): ChainMarket {
+    if (!this.market) {
+      throw new Error(
+        `InMemoryChainClient: cannot ${action}, no market exists`
+      );
+    }
+    return this.market;
+  }
+
+  async createMarket(args: {
+    fixtureId: string;
+    threshold: number;
+    oddsDerived: boolean;
+    openingSequence: number;
+    halftimeParticipant1Goals: number;
+    halftimeParticipant2Goals: number;
+    openingPayloadHash: string;
+  }): Promise<ChainMarket> {
+    if (this.market) {
+      throw new Error(
+        "InMemoryChainClient: cannot createMarket, a market already exists (memory mode is single-fixture)"
+      );
+    }
+    this.fixtureId = args.fixtureId;
+    this.openingSequence = args.openingSequence;
+
+    const address = `mem-market-${args.fixtureId}-${args.openingSequence}`;
+    const tx = this.nextId("tx-create");
+    this.market = {
+      address,
+      status: "open",
+      txs: { create: tx },
+    };
+    return { ...this.market };
+  }
+
+  async predict(
+    wallet: "A" | "B",
+    prediction: "YES" | "NO"
+  ): Promise<{ positionAddress: string; tx: string }> {
+    const market = this.requireMarket("predict");
+    if (market.status !== "open") {
+      throw new Error(
+        `InMemoryChainClient: cannot predict, market status is "${market.status}" (expected "open")`
+      );
+    }
+    if (this.positions.has(wallet)) {
+      throw new Error(
+        `InMemoryChainClient: wallet "${wallet}" already has a position (one position per wallet, PDA init semantics)`
+      );
+    }
+
+    const positionAddress = `mem-position-${market.address}-${wallet}`;
+    const tx = this.nextId(`tx-predict-${wallet}-${prediction.toLowerCase()}`);
+    this.positions.set(wallet, { positionAddress, tx });
+    return { positionAddress, tx };
+  }
+
+  async lockMarket(): Promise<{ tx: string }> {
+    const market = this.requireMarket("lockMarket");
+    if (market.status !== "open") {
+      throw new Error(
+        `InMemoryChainClient: cannot lock, market status is "${market.status}" (expected "open")`
+      );
+    }
+    const tx = this.nextId("tx-lock");
+    this.market = {
+      ...market,
+      status: "locked",
+      txs: { ...market.txs, lock: tx },
+    };
+    return { tx };
+  }
+
+  async settleMarket(args: {
+    outcome: "YES" | "NO";
+    settlementSequence: number;
+    settlementProofHash: string;
+  }): Promise<{ tx: string }> {
+    const market = this.requireMarket("settleMarket");
+    if (market.status !== "locked") {
+      throw new Error(
+        `InMemoryChainClient: cannot settle, market status is "${market.status}" (expected "locked")`
+      );
+    }
+    const tx = this.nextId("tx-settle");
+    this.market = {
+      ...market,
+      status: "settled",
+      outcome: args.outcome,
+      txs: { ...market.txs, settle: tx },
+    };
+    return { tx };
+  }
+
+  async voidMarket(): Promise<{ tx: string }> {
+    const market = this.requireMarket("voidMarket");
+    if (market.status !== "open" && market.status !== "locked") {
+      throw new Error(
+        `InMemoryChainClient: cannot void, market status is "${market.status}" (expected "open" or "locked")`
+      );
+    }
+    const tx = this.nextId("tx-void");
+    this.market = {
+      ...market,
+      status: "void",
+      outcome: "VOID",
+      txs: { ...market.txs, void: tx },
+    };
+    return { tx };
+  }
+
+  async getMarket(): Promise<ChainMarket | null> {
+    return this.market ? { ...this.market } : null;
+  }
+
+  /** Wallet -> {positionAddress, tx} recorded so far (memory-mode only helper). */
+  getPositions(): ReadonlyMap<
+    "A" | "B",
+    { positionAddress: string; tx: string }
+  > {
+    return this.positions;
+  }
+}

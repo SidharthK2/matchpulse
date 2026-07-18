@@ -1,0 +1,318 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as anchor from "@anchor-lang/core";
+import { BN, Program } from "@anchor-lang/core";
+import type { Idl } from "@anchor-lang/core";
+import { hashToPayloadHashBytes } from "../txodds/adapter.ts";
+import type { ChainClient, ChainMarket } from "./types.ts";
+
+/**
+ * ChainClient implementation against the deployed matchpulse program
+ * (CONTRACTS.md section 2 for the on-chain interface, section 3 for the
+ * ChainClient contract). Talks to a local validator at localhost:8899.
+ *
+ * Keeper authority = `.keys/hackathon-devnet.json` (signs create/lock/
+ * settle/void). Demo wallets "A"/"B" = `.keys/demo-wallet-a.json` /
+ * `.keys/demo-wallet-b.json`, generated on first use if missing (that
+ * directory is gitignored). All three are funded via requestAirdrop against
+ * the local validator on first use.
+ */
+
+const RPC_URL = "http://localhost:8899";
+const TEMPLATE_TOTAL_GOALS = 1;
+
+const STATUS_OPEN = 0;
+const STATUS_LOCKED = 1;
+const STATUS_SETTLED = 2;
+const STATUS_VOID = 3;
+
+const OUTCOME_NO = 0;
+const OUTCOME_YES = 1;
+const OUTCOME_VOID = 2;
+
+const MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
+const AIRDROP_LAMPORTS = 10 * anchor.web3.LAMPORTS_PER_SOL;
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, "..", "..");
+const keysDir = join(repoRoot, ".keys");
+const idlPath = join(repoRoot, "target", "idl", "matchpulse.json");
+
+/** Reads a keypair saved as a JSON secret-key array, generating + saving one if missing. */
+function loadOrCreateKeypair(filename: string): anchor.web3.Keypair {
+  const path = join(keysDir, filename);
+  if (existsSync(path)) {
+    const secret = Uint8Array.from(JSON.parse(readFileSync(path, "utf8")));
+    return anchor.web3.Keypair.fromSecretKey(secret);
+  }
+  const keypair = anchor.web3.Keypair.generate();
+  mkdirSync(keysDir, { recursive: true });
+  writeFileSync(path, JSON.stringify(Array.from(keypair.secretKey)));
+  return keypair;
+}
+
+/** Seeds must byte-match the Rust side: [b"market", fixture_id LE i64 (8 bytes), [template_id]]. */
+function marketPda(
+  programId: anchor.web3.PublicKey,
+  fixtureId: InstanceType<typeof BN>
+): anchor.web3.PublicKey {
+  const [pda] = anchor.web3.PublicKey.findProgramAddressSync(
+    [
+      Buffer.from("market"),
+      fixtureId.toArrayLike(Buffer, "le", 8),
+      Buffer.from([TEMPLATE_TOTAL_GOALS]),
+    ],
+    programId
+  );
+  return pda;
+}
+
+function positionPda(
+  programId: anchor.web3.PublicKey,
+  market: anchor.web3.PublicKey,
+  user: anchor.web3.PublicKey
+): anchor.web3.PublicKey {
+  const [pda] = anchor.web3.PublicKey.findProgramAddressSync(
+    [Buffer.from("position"), market.toBuffer(), user.toBuffer()],
+    programId
+  );
+  return pda;
+}
+
+function statusToString(status: number): ChainMarket["status"] {
+  switch (status) {
+    case STATUS_OPEN:
+      return "open";
+    case STATUS_LOCKED:
+      return "locked";
+    case STATUS_SETTLED:
+      return "settled";
+    case STATUS_VOID:
+      return "void";
+    default:
+      throw new Error(`AnchorChainClient: unknown market status ${status}`);
+  }
+}
+
+function outcomeToString(outcome: number): "YES" | "NO" | "VOID" {
+  switch (outcome) {
+    case OUTCOME_NO:
+      return "NO";
+    case OUTCOME_YES:
+      return "YES";
+    case OUTCOME_VOID:
+      return "VOID";
+    default:
+      throw new Error(`AnchorChainClient: unknown outcome ${outcome}`);
+  }
+}
+
+export class AnchorChainClient implements ChainClient {
+  private readonly connection: anchor.web3.Connection;
+  private readonly authority: anchor.web3.Keypair;
+  private readonly walletA: anchor.web3.Keypair;
+  private readonly walletB: anchor.web3.Keypair;
+  private readonly program: Program;
+
+  private fundingPromise: Promise<void> | undefined;
+  private marketAddress: anchor.web3.PublicKey | undefined;
+  private txs: ChainMarket["txs"] = {};
+
+  constructor() {
+    this.authority = loadOrCreateKeypair("hackathon-devnet.json");
+    this.walletA = loadOrCreateKeypair("demo-wallet-a.json");
+    this.walletB = loadOrCreateKeypair("demo-wallet-b.json");
+
+    this.connection = new anchor.web3.Connection(RPC_URL, "confirmed");
+    const wallet = new anchor.Wallet(this.authority);
+    const provider = new anchor.AnchorProvider(this.connection, wallet, {
+      commitment: "confirmed",
+      preflightCommitment: "confirmed",
+    });
+
+    const idl = JSON.parse(readFileSync(idlPath, "utf8")) as Idl;
+    this.program = new Program(idl, provider);
+  }
+
+  /** Funds authority + demo wallets A/B on first use (local validator only). */
+  private async ensureFunded(): Promise<void> {
+    if (!this.fundingPromise) {
+      this.fundingPromise = this.fundAll();
+    }
+    return this.fundingPromise;
+  }
+
+  private async fundAll(): Promise<void> {
+    for (const keypair of [this.authority, this.walletA, this.walletB]) {
+      const balance = await this.connection.getBalance(keypair.publicKey);
+      if (balance >= MIN_LAMPORTS) continue;
+      const sig = await this.connection.requestAirdrop(
+        keypair.publicKey,
+        AIRDROP_LAMPORTS
+      );
+      const latestBlockhash = await this.connection.getLatestBlockhash();
+      await this.connection.confirmTransaction(
+        { signature: sig, ...latestBlockhash },
+        "confirmed"
+      );
+    }
+  }
+
+  private requireMarket(action: string): anchor.web3.PublicKey {
+    if (!this.marketAddress) {
+      throw new Error(
+        `AnchorChainClient: cannot ${action}, no market exists`
+      );
+    }
+    return this.marketAddress;
+  }
+
+  async createMarket(args: {
+    fixtureId: string;
+    threshold: number;
+    oddsDerived: boolean;
+    openingSequence: number;
+    halftimeParticipant1Goals: number;
+    halftimeParticipant2Goals: number;
+    openingPayloadHash: string;
+  }): Promise<ChainMarket> {
+    await this.ensureFunded();
+
+    const fixtureIdBN = new BN(args.fixtureId);
+    const market = marketPda(this.program.programId, fixtureIdBN);
+    const openingPayloadHash = hashToPayloadHashBytes(args.openingPayloadHash);
+
+    const tx = await this.program.methods
+      .createMarket(
+        fixtureIdBN,
+        TEMPLATE_TOTAL_GOALS,
+        args.threshold,
+        args.oddsDerived,
+        new BN(args.openingSequence),
+        args.halftimeParticipant1Goals,
+        args.halftimeParticipant2Goals,
+        openingPayloadHash
+      )
+      .accountsPartial({
+        authority: this.authority.publicKey,
+        market,
+      })
+      .rpc();
+
+    this.marketAddress = market;
+    this.txs = { create: tx };
+
+    return {
+      address: market.toBase58(),
+      status: "open",
+      txs: { ...this.txs },
+    };
+  }
+
+  async predict(
+    wallet: "A" | "B",
+    prediction: "YES" | "NO"
+  ): Promise<{ positionAddress: string; tx: string }> {
+    await this.ensureFunded();
+    const market = this.requireMarket("predict");
+    const keypair = wallet === "A" ? this.walletA : this.walletB;
+    const position = positionPda(
+      this.program.programId,
+      market,
+      keypair.publicKey
+    );
+    const predictionValue = prediction === "YES" ? 1 : 0;
+
+    const tx = await this.program.methods
+      .predict(predictionValue)
+      .accountsPartial({
+        user: keypair.publicKey,
+        market,
+        position,
+      })
+      .signers([keypair])
+      .rpc();
+
+    return { positionAddress: position.toBase58(), tx };
+  }
+
+  async lockMarket(): Promise<{ tx: string }> {
+    const market = this.requireMarket("lockMarket");
+    const tx = await this.program.methods
+      .lockMarket()
+      .accountsPartial({
+        authority: this.authority.publicKey,
+        market,
+      })
+      .rpc();
+    this.txs = { ...this.txs, lock: tx };
+    return { tx };
+  }
+
+  async settleMarket(args: {
+    outcome: "YES" | "NO";
+    settlementSequence: number;
+    settlementProofHash: string;
+  }): Promise<{ tx: string }> {
+    const market = this.requireMarket("settleMarket");
+    const outcomeValue = args.outcome === "YES" ? OUTCOME_YES : OUTCOME_NO;
+    const settlementProofHash = hashToPayloadHashBytes(
+      args.settlementProofHash
+    );
+
+    const tx = await this.program.methods
+      .settleMarket(
+        outcomeValue,
+        new BN(args.settlementSequence),
+        settlementProofHash
+      )
+      .accountsPartial({
+        authority: this.authority.publicKey,
+        market,
+      })
+      .rpc();
+    this.txs = { ...this.txs, settle: tx };
+    return { tx };
+  }
+
+  async voidMarket(): Promise<{ tx: string }> {
+    const market = this.requireMarket("voidMarket");
+    const tx = await this.program.methods
+      .voidMarket()
+      .accountsPartial({
+        authority: this.authority.publicKey,
+        market,
+      })
+      .rpc();
+    this.txs = { ...this.txs, void: tx };
+    return { tx };
+  }
+
+  async getMarket(): Promise<ChainMarket | null> {
+    if (!this.marketAddress) return null;
+    // The IDL is loaded at runtime (not as a static type import), so the
+    // generated account namespace is untyped here; cast to reach `.market`.
+    const marketAccounts = this.program.account as unknown as {
+      market: {
+        fetch(address: anchor.web3.PublicKey): Promise<{
+          status: number;
+          outcome: number;
+        }>;
+      };
+    };
+    const account = await marketAccounts.market.fetch(this.marketAddress);
+    const status = statusToString(account.status as number);
+    const outcome =
+      status === "settled" || status === "void"
+        ? outcomeToString(account.outcome as number)
+        : undefined;
+
+    return {
+      address: this.marketAddress.toBase58(),
+      status,
+      outcome,
+      txs: { ...this.txs },
+    };
+  }
+}

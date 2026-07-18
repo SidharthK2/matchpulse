@@ -7,17 +7,23 @@
     "build:program": "anchor build",
     "test:program": "anchor test --validator legacy",
     "txodds:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/inspect-match-update.ts",
+    "demo:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/server/server.ts",
+    "demo:local": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
+    "demo:local:yes": "MATCHPULSE_MOCK_VARIANT=yes node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
+    "smoke:engine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine.smoke.ts",
     "typecheck": "tsc --noEmit -p tsconfig.txodds.json",
     "check": "pnpm lint && pnpm typecheck && anchor test --validator legacy"
   },
   "dependencies": {
-    "@anchor-lang/core": "^1.1.2"
+    "@anchor-lang/core": "^1.1.2",
+    "ws": "^8.21.1"
   },
   "devDependencies": {
     "@types/bn.js": "^5.1.0",
     "@types/chai": "^4.3.0",
     "@types/mocha": "^9.0.0",
     "@types/node": "^26.1.1",
+    "@types/ws": "^8.18.1",
     "chai": "^4.3.4",
     "mocha": "^9.0.3",
     "prettier": "^2.6.2",

@@ -1,0 +1,55 @@
+// Local declarations of the server <-> UI contract, from docs/CONTRACTS.md
+// section 4. The UI owns no server code; this is a pure copy of the wire
+// shapes it consumes.
+
+export type MatchPhase =
+  | "PRE"
+  | "H1"
+  | "HT"
+  | "H2"
+  | "FINAL"
+  | "ABANDONED"
+  | "OTHER";
+
+export type ClientCommand =
+  | { type: "start" }
+  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" };
+
+export interface DemoState {
+  fixture: { fixtureId: string; participant1: string; participant2: string };
+  replay: {
+    status: "idle" | "playing" | "finished";
+    lastSequence: number;
+    phase: MatchPhase;
+    participant1Goals: number;
+    participant2Goals: number;
+  };
+  trigger: { fired: boolean; firedAtSequence?: number };
+  threshold?: {
+    n: number;
+    oddsDerived: boolean;
+    oddsLine?: number;
+    overImpliedPct?: number;
+  };
+  market?: {
+    address: string;
+    status: "open" | "locked" | "settled" | "void";
+    question: string;
+    outcome?: "YES" | "NO" | "VOID";
+    halftimeParticipant1Goals: number;
+    halftimeParticipant2Goals: number;
+    openingSequence: number;
+    txs: { create?: string; lock?: string; settle?: string; void?: string };
+  };
+  positions: Array<{
+    wallet: "A" | "B";
+    address: string;
+    prediction: "YES" | "NO";
+    tx: string;
+  }>;
+  verification?: { validated: boolean; summary: string; tx?: string };
+  winners: string[];
+  timeline: Array<{ at: string; message: string }>;
+  chainMode: "memory" | "anchor";
+  cluster?: string;
+}

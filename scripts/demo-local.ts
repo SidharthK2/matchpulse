@@ -1,0 +1,162 @@
+/**
+ * One-command local demo (CONTRACTS.md sections 2-4): ensures a local
+ * validator is up, ensures the matchpulse program is deployed to it, then
+ * execs the WS server in anchor mode (MATCHPULSE_CHAIN=anchor).
+ *
+ * Run with: pnpm demo:local        (default mock variant, settles NO)
+ *           pnpm demo:local:yes    (yes-settling mock variant)
+ *
+ * Solana CLI bins may not be on PATH by default; this script adds
+ * $HOME/.local/share/solana/install/active_release/bin the same way
+ * CONTRACTS.md's "Anchor tests" convention does.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import * as anchor from "@anchor-lang/core";
+
+const RPC_URL = "http://localhost:8899";
+const PROGRAM_ID = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f";
+const VALIDATOR_TIMEOUT_MS = 60_000;
+const DEPLOY_MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
+const DEPLOY_AIRDROP_LAMPORTS = 20 * anchor.web3.LAMPORTS_PER_SOL;
+const authorityKeyPath = join(
+  process.cwd(),
+  ".keys",
+  "hackathon-devnet.json"
+);
+
+const solanaBin = `${process.env.HOME}/.local/share/solana/install/active_release/bin`;
+const pathWithSolana = `${solanaBin}:${process.env.PATH ?? ""}`;
+const envWithSolana = { ...process.env, PATH: pathWithSolana };
+
+async function isValidatorHealthy(): Promise<boolean> {
+  try {
+    const res = await fetch(RPC_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getHealth" }),
+    });
+    if (!res.ok) return false;
+    const json = (await res.json()) as { result?: string };
+    return json.result === "ok";
+  } catch {
+    return false;
+  }
+}
+
+async function waitForValidator(timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await isValidatorHealthy()) return;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(
+    `solana-test-validator did not become healthy within ${timeoutMs}ms`
+  );
+}
+
+function startValidator(): void {
+  console.log(
+    "No validator found at " + RPC_URL + " — starting solana-test-validator (reset, quiet, background)..."
+  );
+  const child = spawn("solana-test-validator", ["--reset", "--quiet"], {
+    cwd: process.cwd(),
+    env: envWithSolana,
+    detached: true,
+    stdio: "ignore",
+  });
+  child.unref();
+}
+
+async function ensureValidatorRunning(): Promise<void> {
+  if (await isValidatorHealthy()) {
+    console.log(`Validator already running and healthy at ${RPC_URL}.`);
+    return;
+  }
+  startValidator();
+  await waitForValidator(VALIDATOR_TIMEOUT_MS);
+  console.log("Validator is healthy.");
+}
+
+/** The upgrade-authority wallet (Anchor.toml's `provider.wallet`) needs SOL to pay for the deploy itself. */
+async function ensureAuthorityFunded(
+  connection: anchor.web3.Connection
+): Promise<void> {
+  const secret = Uint8Array.from(
+    JSON.parse(readFileSync(authorityKeyPath, "utf8"))
+  );
+  const authority = anchor.web3.Keypair.fromSecretKey(secret);
+  const balance = await connection.getBalance(authority.publicKey);
+  if (balance >= DEPLOY_MIN_LAMPORTS) return;
+  console.log(
+    `Funding deploy authority ${authority.publicKey.toBase58()} via airdrop...`
+  );
+  const sig = await connection.requestAirdrop(
+    authority.publicKey,
+    DEPLOY_AIRDROP_LAMPORTS
+  );
+  const latestBlockhash = await connection.getLatestBlockhash();
+  await connection.confirmTransaction(
+    { signature: sig, ...latestBlockhash },
+    "confirmed"
+  );
+}
+
+async function ensureProgramDeployed(): Promise<void> {
+  const connection = new anchor.web3.Connection(RPC_URL, "confirmed");
+  const info = await connection.getAccountInfo(
+    new anchor.web3.PublicKey(PROGRAM_ID)
+  );
+  if (info) {
+    console.log(`Program ${PROGRAM_ID} already deployed.`);
+    return;
+  }
+  await ensureAuthorityFunded(connection);
+  console.log(
+    `Program ${PROGRAM_ID} not found on-chain — deploying with \`anchor deploy\`...`
+  );
+  const result = spawnSync("anchor", ["deploy"], {
+    cwd: process.cwd(),
+    env: envWithSolana,
+    stdio: "inherit",
+  });
+  if (result.status !== 0) {
+    throw new Error(`anchor deploy failed with exit code ${result.status}`);
+  }
+}
+
+function runServer(): void {
+  console.log("Starting MatchPulse server in anchor mode...");
+  const server = spawn(
+    "node",
+    ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "src/server/server.ts"],
+    {
+      cwd: process.cwd(),
+      env: { ...envWithSolana, MATCHPULSE_CHAIN: "anchor" },
+      stdio: "inherit",
+    }
+  );
+
+  server.on("exit", (code, signal) => {
+    if (signal) process.kill(process.pid, signal);
+    else process.exit(code ?? 0);
+  });
+
+  const forward = (signal: NodeJS.Signals): void => {
+    server.kill(signal);
+  };
+  process.on("SIGINT", forward);
+  process.on("SIGTERM", forward);
+}
+
+async function main(): Promise<void> {
+  await ensureValidatorRunning();
+  await ensureProgramDeployed();
+  runServer();
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
