@@ -1,0 +1,217 @@
+# MatchPulse internal contracts (v1.1 build)
+
+Authoritative boundary definitions between the three components. If a contract
+must change, change this file first. Product scope lives in
+`MATCHPULSE_SPEC.md`; this file is only the how.
+
+Components and directory ownership:
+
+- **Program** — `programs/matchpulse/`, `tests/` (Anchor smoke tests)
+- **Engine/server** — `src/` (adapter, replay, keeper, ws server), `fixtures/`
+- **UI** — `app/` (Vite + React, one screen)
+
+## 1. Normalized off-chain shapes (TypeScript)
+
+```ts
+export type MatchPhase =
+  | "PRE" | "H1" | "HT" | "H2" | "FINAL" | "ABANDONED" | "OTHER";
+
+export interface ScoreUpdate {
+  fixtureId: string;        // decimal string of TxLINE i64
+  sequence: number;
+  observedAt: string;       // ISO-8601
+  phase: MatchPhase;
+  participant1Goals: number;
+  participant2Goals: number;
+  action: string;           // free-form label, e.g. "goal", "phase_change", "game_finalised"
+  rawPayloadHash: string;   // sha256 hex of exact raw payload bytes
+}
+
+export interface OddsObservation {
+  fixtureId: string;
+  observedAt: string;
+  totalsLine: number;       // e.g. 3.5
+  overImpliedPct: number;   // de-margined, 0..100
+  underImpliedPct: number;
+  rawPayloadHash: string;
+}
+```
+
+Only the adapter (`src/txodds/`) may know raw payload shapes. Everything else
+consumes these.
+
+## 2. On-chain program interface
+
+Program name `matchpulse`, ID `68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f`.
+
+Market PDA: seeds `["market", fixture_id.to_le_bytes() /* i64, 8 bytes */, [template_id] /* u8, 1 byte */]`.
+Position PDA: seeds `["position", market.key(), user.key()]`.
+
+`template_id = 1` (TOTAL_GOALS) is the only template.
+
+Market fields: `authority: Pubkey`, `fixture_id: i64`, `template_id: u8`,
+`status: u8`, `threshold: u8`, `odds_derived: bool`, `opening_sequence: u64`,
+`settlement_sequence: u64`, `halftime_participant1_goals: u8`,
+`halftime_participant2_goals: u8`, `opened_at: i64`, `locked_at: i64`,
+`outcome: u8`, `opening_payload_hash: [u8; 32]`,
+`settlement_proof_hash: [u8; 32]`, `bump: u8`.
+
+Position fields: `market: Pubkey`, `user: Pubkey`, `prediction: u8`,
+`submitted_at: i64`, `bump: u8`.
+
+Enums (u8):
+
+- status: `0 Open, 1 Locked, 2 Settled, 3 Void`
+- outcome: `0 No, 1 Yes, 2 Void` (only meaningful once status is Settled/Void)
+- prediction: `0 No, 1 Yes`
+
+Instructions:
+
+```text
+create_market(fixture_id: i64, template_id: u8, threshold: u8,
+              odds_derived: bool, opening_sequence: u64,
+              halftime_participant1_goals: u8, halftime_participant2_goals: u8,
+              opening_payload_hash: [u8; 32])
+  signer: authority (keeper). init Market. Requires threshold >
+  halftime total and template_id == 1.
+
+predict(prediction: u8)
+  signer: user (any wallet). init Position. Requires market.status == Open
+  and prediction <= 1. One position per (market, user) via PDA init.
+
+lock_market()
+  signer: authority (has_one). Open -> Locked. Sets locked_at.
+
+settle_market(outcome: u8, settlement_sequence: u64,
+              settlement_proof_hash: [u8; 32])
+  signer: authority (keeper-submitted fallback path per spec; the
+  validate_stat_v2 CPI replaces/augments this later). Locked -> Settled.
+  outcome must be 0 or 1.
+
+void_market()
+  signer: authority. Open|Locked -> Void. Sets outcome = 2.
+```
+
+All transitions enforced; anything else rejects. No re-settlement.
+
+## 3. ChainClient interface (keeper ↔ chain)
+
+The keeper never imports Anchor directly; it talks through this interface.
+`src/chain/types.ts` defines it; `src/chain/memory.ts` provides
+`InMemoryChainClient` (used by engine smoke tests and mock demo mode);
+`src/chain/anchor.ts` (integration step) implements it against the deployed
+program.
+
+```ts
+export interface ChainMarket {
+  address: string;          // base58
+  status: "open" | "locked" | "settled" | "void";
+  outcome?: "YES" | "NO" | "VOID";
+  txs: { create?: string; lock?: string; settle?: string; void?: string };
+}
+
+export interface ChainClient {
+  createMarket(args: {
+    fixtureId: string; threshold: number; oddsDerived: boolean;
+    openingSequence: number;
+    halftimeParticipant1Goals: number; halftimeParticipant2Goals: number;
+    openingPayloadHash: string;   // sha256 hex
+  }): Promise<ChainMarket>;
+  predict(wallet: "A" | "B", prediction: "YES" | "NO"):
+    Promise<{ positionAddress: string; tx: string }>;
+  lockMarket(): Promise<{ tx: string }>;
+  settleMarket(args: {
+    outcome: "YES" | "NO"; settlementSequence: number;
+    settlementProofHash: string;
+  }): Promise<{ tx: string }>;
+  voidMarket(): Promise<{ tx: string }>;
+  getMarket(): Promise<ChainMarket | null>;
+}
+```
+
+Demo wallets "A" and "B" are pre-funded local keypairs owned by the
+server (spec: auto-submitted predictions; no wallet-adapter).
+
+## 4. Server ↔ UI WebSocket protocol
+
+Server: HTTP + WebSocket on **port 8787**. `GET /` serves the built UI
+(`app/dist`); WS endpoint at path `/ws`. The server pushes the FULL
+`DemoState` snapshot (JSON) on connect and after every state change. The
+client sends commands; the server is the only authority.
+
+Client → server:
+
+```ts
+type ClientCommand =
+  | { type: "start" }                                   // start/restart replay
+  | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" };
+```
+
+Server → client (every message is the whole state):
+
+```ts
+export interface DemoState {
+  fixture: { fixtureId: string; participant1: string; participant2: string };
+  replay: {
+    status: "idle" | "playing" | "finished";
+    lastSequence: number;
+    phase: MatchPhase;
+    participant1Goals: number;
+    participant2Goals: number;
+  };
+  trigger: { fired: boolean; firedAtSequence?: number };
+  threshold?: {
+    n: number;
+    oddsDerived: boolean;
+    oddsLine?: number;          // present when oddsDerived
+    overImpliedPct?: number;
+  };
+  market?: {
+    address: string;
+    status: "open" | "locked" | "settled" | "void";
+    question: string;           // "Will the match finish with at least N goals?"
+    outcome?: "YES" | "NO" | "VOID";
+    halftimeParticipant1Goals: number;
+    halftimeParticipant2Goals: number;
+    openingSequence: number;
+    txs: { create?: string; lock?: string; settle?: string; void?: string };
+  };
+  positions: Array<{
+    wallet: "A" | "B"; address: string;
+    prediction: "YES" | "NO"; tx: string;
+  }>;
+  verification?: { validated: boolean; summary: string; tx?: string };
+  winners: string[];            // wallet labels, e.g. ["A"]
+  timeline: Array<{ at: string; message: string }>;   // lifecycle log, oldest first
+  chainMode: "memory" | "anchor";
+  cluster?: string;             // RPC url when chainMode === "anchor"
+}
+```
+
+Explorer links (UI): `https://explorer.solana.com/tx/<sig>?cluster=custom&customUrl=http%3A%2F%2Flocalhost%3A8899` (same pattern with `/address/<pubkey>` for accounts). Render links only when `chainMode === "anchor"`.
+
+## 5. Mock replay fixtures
+
+`fixtures/mock-replay.json`: ordered array of raw mock score payloads that the
+adapter normalizes into `ScoreUpdate`s. Must contain: PRE record, H1 kickoff,
+two H1 goals (1-1), an HT record, H2 kickoff, one H2 goal, a FINAL
+(`game_finalised`-style) record. Sequences strictly increasing from 1.
+
+`fixtures/mock-odds.json`: raw mock odds payload(s) including a totals market
+whose nearest-50% line is 3.5 (so N = 4 and the mock match, finishing 2-1,
+settles NO — a deliberately non-obvious outcome; the demo script may also use
+a 3-goal finish variant to settle YES).
+
+Both files clearly labeled mock. Real captured TxLINE payloads replace them
+later per the spec's Demo fixture section.
+
+## 6. Conventions
+
+- pnpm only. Node 24 runs TS directly: explicit `.ts` import extensions,
+  `import type` for type-only imports.
+- Anchor tests: `@anchor-lang/core`, run via `anchor test --validator legacy`.
+  Solana bins may need `export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"`.
+- Off-chain smoke tests live OUTSIDE `tests/` (that glob belongs to
+  `anchor test`) — use `src/**/*.smoke.ts` run via a pnpm script.
+- Smoke tests only, per project direction: happy path + the few rejections
+  that guard money-adjacent invariants. No exhaustive suites.
