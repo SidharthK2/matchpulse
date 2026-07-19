@@ -17,6 +17,14 @@ export type ClientCommand =
   | { type: "claim"; wallet: "A" | "B" }
   | { type: "continue" };
 
+export interface MatchEvent {
+  sequence: number;
+  minute?: number;
+  phase: MatchPhase;
+  kind: "goal" | "var" | "card" | "chance" | "phase" | "info";
+  label: string;
+}
+
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
   replay: {
@@ -24,9 +32,14 @@ export interface DemoState {
     status: "idle" | "playing" | "paused" | "finished";
     lastSequence: number;
     phase: MatchPhase;
+    minute?: number;
     participant1Goals: number;
     participant2Goals: number;
   };
+  // Spectator event feed, oldest first, capped server-side.
+  events: MatchEvent[];
+  // Epoch ms when the second half auto-resumes (both positions in).
+  secondHalfResumeAtMs?: number;
   trigger: { fired: boolean; firedAtSequence?: number };
   threshold?: {
     n: number;

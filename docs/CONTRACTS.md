@@ -219,9 +219,22 @@ export interface DemoState {
     status: "idle" | "playing" | "paused" | "finished";  // "paused" = halftime, market open, waiting for positions/continue
     lastSequence: number;
     phase: MatchPhase;
+    minute?: number;            // derived match minute of the latest update (absent pre-match)
     participant1Goals: number;
     participant2Goals: number;
   };
+  // Spectator event feed derived server-side from the replay stream (goals
+  // by score diff, the rest from action labels), oldest first, capped at 40.
+  events: Array<{
+    sequence: number;
+    minute?: number;
+    phase: MatchPhase;
+    kind: "goal" | "var" | "card" | "chance" | "phase" | "info";
+    label: string;              // plain-English, e.g. "GOAL — Spain (0-1)"
+  }>;
+  // Epoch ms when the second half auto-resumes (set once both demo wallets
+  // hold positions) — the UI renders a countdown from it.
+  secondHalfResumeAtMs?: number;
   trigger: { fired: boolean; firedAtSequence?: number };
   threshold?: {
     n: number;
@@ -261,7 +274,8 @@ Explorer links (UI): `https://explorer.solana.com/tx/<sig>?cluster=custom&custom
 ### Halftime pause semantics
 
 The replay pauses at the HT record and stays paused until ONE of: both
-demo wallets hold positions (resumes after a short grace), a client sends
+demo wallets hold positions (resumes after a 5s countdown announced via
+`secondHalfResumeAtMs`), a client sends
 {type:"continue"}, or a long safety timeout (MATCHPULSE_HT_HOLD_MS,
 default 180s) fires so an unattended run never hangs. While paused,
 DemoState.replay.status === "paused".

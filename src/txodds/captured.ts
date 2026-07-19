@@ -127,12 +127,31 @@ export function loadCapturedOdds(): OddsObservation[] {
  *   - the first H2 record (Seq=479)
  *   - game_finalised (Seq=1026)
  *
- * ...plus evenly-spaced filler records from the remainder so the replay
- * still feels "live" rather than jumping straight between events, targeting
- * DOWNSAMPLE_TARGET_TOTAL records overall. Returned indices are sorted
- * ascending, so the returned Seq values stay monotonic — they are simply a
- * subset of the original sequence, never renumbered.
+ * ...plus filler records from the remainder so the replay still feels
+ * "live" rather than jumping straight between events, targeting
+ * DOWNSAMPLE_TARGET_TOTAL records overall. Filler is picked per
+ * evenly-sized window, preferring records whose Action is a spectator-
+ * interesting match event (shot, corner, card, substitution, VAR, ...)
+ * over possession churn, so the demo's event feed has real material.
+ * Returned indices are sorted ascending, so the returned Seq values stay
+ * monotonic — they are simply a subset of the original sequence, never
+ * renumbered.
  */
+const INTERESTING_FILLER_ACTIONS = new Set([
+  "shot",
+  "corner",
+  "yellow_card",
+  "red_card",
+  "substitution",
+  "injury",
+  "penalty",
+  "var",
+  "action_discarded",
+  "additional_time",
+  "free_kick",
+  "high_danger_possession",
+]);
+
 function selectDownsampleIndices(
   records: RawCapturedScoreRecord[],
   updates: ScoreUpdate[]
@@ -167,13 +186,24 @@ function selectDownsampleIndices(
   }
 
   const fillerCount = Math.max(0, DOWNSAMPLE_TARGET_TOTAL - mustKeep.size);
-  const step =
-    fillerCount > 0
-      ? Math.max(1, Math.floor(records.length / fillerCount))
-      : records.length;
-
   const keep = new Set(mustKeep);
-  for (let i = 0; i < records.length; i += step) keep.add(i);
+
+  if (fillerCount > 0) {
+    const windowSize = Math.max(1, Math.floor(records.length / fillerCount));
+    for (let start = 0; start < records.length; start += windowSize) {
+      const end = Math.min(start + windowSize, records.length);
+      // Prefer the window's first interesting match event; otherwise keep
+      // the window's first record so pacing stays even.
+      let pick = start;
+      for (let i = start; i < end; i++) {
+        if (INTERESTING_FILLER_ACTIONS.has(records[i].Action)) {
+          pick = i;
+          break;
+        }
+      }
+      keep.add(pick);
+    }
+  }
   keep.add(records.length - 1);
 
   return [...keep].sort((a, b) => a - b);

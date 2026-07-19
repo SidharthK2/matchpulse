@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { Megaphone } from "lucide-react";
 import { useDemoState } from "./useDemoState";
 import { Ref } from "./Ref";
-import type { DemoState } from "./types";
+import type { DemoState, MatchEvent } from "./types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +35,90 @@ const PHASE_LABEL: Record<string, string> = {
 
 function humanizePhase(phase: string): string {
   return PHASE_LABEL[phase] ?? phase;
+}
+
+/** Match-clock text from the derived minute: 23′, 45+′, HT, 90+′, FT. */
+function formatMinute(replay: DemoState["replay"]): string | null {
+  const { phase, minute } = replay;
+  if (phase === "HT") return "HT";
+  if (phase === "FINAL") return "FT";
+  if (minute === undefined) return null;
+  if (phase === "H1" && minute > 45) return "45+′";
+  if (phase === "H2" && minute > 90) return "90+′";
+  return `${minute}′`;
+}
+
+const EVENT_ICON: Record<MatchEvent["kind"], ReactNode> = {
+  goal: "⚽",
+  var: "\u{1F4FA}",
+  card: "\u{1F7E8}",
+  chance: "⚡",
+  phase: (
+    <Megaphone className="inline-block h-3.5 w-3.5 text-amber-400" aria-hidden />
+  ),
+  info: "·",
+};
+
+/** Feed-row minute, consistent with the scoreboard clock (45+′/90+′/HT/FT). */
+function formatEventMinute(e: MatchEvent): string {
+  if (e.phase === "HT") return "HT";
+  if (e.phase === "FINAL") return "FT";
+  if (e.minute === undefined) return "";
+  if (e.phase === "H1" && e.minute > 45) return "45+′";
+  if (e.phase === "H2" && e.minute > 90) return "90+′";
+  return `${e.minute}′`;
+}
+
+/** Spectator ticker: the latest match moments, newest on top. */
+function EventFeed({ state }: { state: DemoState }) {
+  if (state.replay.status === "idle" || state.events.length === 0) return null;
+  const events = [...state.events].slice(-6).reverse();
+  const latest = events[0];
+  return (
+    <details className="group rounded-lg border bg-card/40">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm select-none">
+        <span className="shrink-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Latest event
+        </span>
+        <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-right">
+          <span className="font-mono text-xs text-muted-foreground">
+            {formatEventMinute(latest)}
+          </span>
+          <span aria-hidden>{EVENT_ICON[latest.kind]}</span>
+          <span className="truncate font-medium">{latest.label}</span>
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground group-open:hidden">
+          +{Math.max(0, events.length - 1)}
+        </span>
+      </summary>
+      <div className="grid max-h-36 gap-1 overflow-y-auto border-t px-3 py-2">
+        {events.slice(1).map((e) => (
+          <div
+            key={`${e.sequence}-${e.label}`}
+            className="flex items-baseline gap-2 text-xs text-muted-foreground"
+          >
+            <span className="w-9 shrink-0 text-right font-mono">
+              {formatEventMinute(e)}
+            </span>
+            <span aria-hidden>{EVENT_ICON[e.kind]}</span>
+            <span className="truncate">{e.label}</span>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** Ticks a client-side countdown toward an epoch-ms deadline. */
+function useCountdownSeconds(deadlineMs: number | undefined): number | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (deadlineMs === undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [deadlineMs]);
+  if (deadlineMs === undefined) return null;
+  return Math.max(0, Math.ceil((deadlineMs - now) / 1000));
 }
 
 function MarketStatusBadge({ status }: { status: string }) {
@@ -68,22 +154,22 @@ function computeStages(
   state: DemoState
 ): { id: StageId; label: string; done: boolean }[] {
   return [
-    { id: "halftime", label: "Halftime detected", done: state.trigger.fired },
-    { id: "question", label: "Question selected", done: !!state.threshold },
-    { id: "market", label: "Market opened", done: !!state.market },
+    { id: "halftime", label: "Halftime", done: state.trigger.fired },
+    { id: "question", label: "Question", done: !!state.threshold },
+    { id: "market", label: "Market", done: !!state.market },
     {
       id: "positions",
-      label: "Positions escrowed",
+      label: "Escrow",
       done: state.positions.length >= 2,
     },
     {
       id: "verified",
-      label: "Result verified",
+      label: "Proof",
       done: !!state.verification?.validated,
     },
     {
       id: "paid",
-      label: "Winner paid",
+      label: "Paid",
       done: state.positions.some(
         (p) => p.claimed && typeof p.payoutSol === "number"
       ),
@@ -95,14 +181,20 @@ function ProgressStrip({ state }: { state: DemoState }) {
   const stages = computeStages(state);
   const currentIndex = stages.findIndex((s) => !s.done);
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-2 rounded-lg border px-3 py-2.5 text-xs sm:text-sm">
+    <div className="grid grid-cols-6 overflow-hidden rounded-lg border bg-card/30 text-[11px] sm:text-xs">
       {stages.map((s, i) => {
         const isCurrent = i === currentIndex;
         return (
-          <div key={s.id} className="flex items-center gap-1.5">
+          <div
+            key={s.id}
+            className={cn(
+              "flex min-w-0 items-center justify-center gap-1.5 border-r px-1.5 py-2 last:border-r-0",
+              isCurrent && "bg-sky-950/25"
+            )}
+          >
             <span
               className={cn(
-                "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold",
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold",
                 s.done
                   ? "border-emerald-500 bg-emerald-500 text-black"
                   : isCurrent
@@ -124,9 +216,6 @@ function ProgressStrip({ state }: { state: DemoState }) {
             >
               {s.label}
             </span>
-            {i < stages.length - 1 && (
-              <span className="mx-1.5 text-muted-foreground/30">&rarr;</span>
-            )}
           </div>
         );
       })}
@@ -167,34 +256,78 @@ function HalftimeBanner({
   onContinue: () => void;
   disabled: boolean;
 }) {
+  const countdown = useCountdownSeconds(state.secondHalfResumeAtMs);
   if (state.replay.status !== "paused") return null;
   const bothIn = state.positions.length >= 2;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500 bg-amber-950/40 p-3.5 text-amber-200">
-      <div className="flex items-center gap-2.5">
-        <span className="animate-pulse text-lg" aria-hidden>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="animate-pulse" aria-hidden>
           &#9208;
         </span>
-        <div className="flex flex-col">
+        <div className="flex min-w-0 flex-col">
           <span className="font-medium">
-            Halftime &mdash; market open. Place positions, then continue.
+            {bothIn
+              ? "Both bets are in!"
+              : "Halftime — market open. Place both bets."}
           </span>
-          {bothIn && (
-            <span className="text-xs text-amber-300/80">
-              Both players are in &mdash; this will auto-continue shortly.
-            </span>
-          )}
+          <span className="truncate text-xs text-amber-300/80">
+            {bothIn && countdown !== null
+              ? `Locks in ${countdown}s at second-half kickoff.`
+              : "The replay waits; the market locks at kickoff."}
+          </span>
         </div>
       </div>
       <Button
+        size="sm"
         className="border-amber-400 bg-amber-500 text-black hover:bg-amber-400"
         disabled={disabled}
         onClick={onContinue}
       >
-        Continue second half
+        {bothIn ? "Kick off now" : "Skip to second half"}
       </Button>
     </div>
   );
+}
+
+/**
+ * Full-time settlement moment: full-time whistle -> proving on-chain ->
+ * outcome declared. Rendered between lock and claim so the payoff of the
+ * whole demo (proof-settled market) is impossible to miss.
+ */
+function FullTimeBanner({ state }: { state: DemoState }) {
+  const { market, verification, replay } = state;
+  if (!market || replay.phase !== "FINAL") return null;
+
+  if (market.status === "locked" && !verification) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-sky-500 bg-sky-950/40 px-3 py-2 text-sm text-sky-200">
+        <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+        <span className="font-medium">
+          Full time! Proving the final score on-chain&hellip;
+        </span>
+      </div>
+    );
+  }
+
+  if (market.status === "settled" && market.outcome) {
+    const winnerLabel =
+      state.winners.length > 0
+        ? `Player ${state.winners.join(" & Player ")} won — claim the pot.`
+        : "No winning side — stakes are refundable.";
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500 bg-emerald-950/40 px-3 py-2 text-sm text-emerald-200">
+        <span aria-hidden>&#127942;</span>
+        <span className="font-medium">
+          Final score {replay.participant1Goals}&ndash;
+          {replay.participant2Goals} proven on-chain &middot; Outcome{" "}
+          {market.outcome} &middot; {winnerLabel}
+        </span>
+      </div>
+    );
+  }
+
+  return null;
 }
 
 function WalletCard({
@@ -236,8 +369,8 @@ function WalletCard({
     position.prediction !== market.outcome;
 
   return (
-    <Card className={cn(isWinner && "ring-2 ring-emerald-500")}>
-      <CardHeader>
+    <Card size="sm" className={cn(isWinner && "ring-2 ring-emerald-500")}>
+      <CardHeader className="pb-0">
         <div className="flex items-center justify-between">
           <CardTitle className="text-lg">
             Player {wallet}
@@ -257,7 +390,7 @@ function WalletCard({
       </CardHeader>
       <CardContent>
         {position ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2.5">
               <div
                 className={cn(
@@ -278,7 +411,7 @@ function WalletCard({
 
             {canClaim && (
               <Button
-                className="mt-1 border-emerald-500 bg-emerald-500 text-black hover:bg-emerald-400"
+                className="border-emerald-500 bg-emerald-500 text-black hover:bg-emerald-400"
                 disabled={claimPending}
                 onClick={() => onClaim(wallet)}
               >
@@ -304,7 +437,7 @@ function WalletCard({
             )}
 
             {isSettledLoser && (
-              <span className="text-sm text-muted-foreground">no payout</span>
+              <span className="text-sm text-muted-foreground">No payout</span>
             )}
           </div>
         ) : (
@@ -340,21 +473,15 @@ function OddsSummary({ state }: { state: DemoState }) {
   if (t.oddsDerived && typeof t.overImpliedPct === "number") {
     const yes = Math.round(t.overImpliedPct);
     const no = 100 - yes;
-    const closeness =
-      Math.abs(yes - 50) <= 15
-        ? "almost a coin flip"
-        : yes > 50
-        ? "lean toward yes"
-        : "lean toward no";
     return (
-      <p className="text-base text-muted-foreground">
-        TxLINE&rsquo;s live odds make this {closeness}: YES {yes}% &middot; NO{" "}
-        {no}%
+      <p className="text-sm leading-snug text-muted-foreground">
+        Within the Total Goals template, TxLINE&rsquo;s real bookmaker consensus
+        picked the closest-to-even question: YES {yes}% &middot; NO {no}%
       </p>
     );
   }
   return (
-    <p className="text-base text-muted-foreground">
+    <p className="text-sm text-muted-foreground">
       This question was set from the halftime score &mdash; no live odds were
       available.
     </p>
@@ -414,6 +541,7 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                 value={market.address}
                 kind="address"
                 chainMode={state.chainMode}
+                cluster={state.cluster}
                 label="market"
               />
             </div>
@@ -423,6 +551,7 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                   value={market.txs.create}
                   kind="tx"
                   chainMode={state.chainMode}
+                  cluster={state.cluster}
                   label="create"
                 />
               )}
@@ -431,6 +560,7 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                   value={market.txs.lock}
                   kind="tx"
                   chainMode={state.chainMode}
+                  cluster={state.cluster}
                   label="lock"
                 />
               )}
@@ -439,6 +569,7 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                   value={market.txs.settle}
                   kind="tx"
                   chainMode={state.chainMode}
+                  cluster={state.cluster}
                   label="settle"
                 />
               )}
@@ -447,6 +578,7 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                   value={market.txs.void}
                   kind="tx"
                   chainMode={state.chainMode}
+                  cluster={state.cluster}
                   label="void"
                 />
               )}
@@ -472,12 +604,14 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                     value={p.address}
                     kind="address"
                     chainMode={state.chainMode}
+                    cluster={state.cluster}
                     label="position"
                   />
                   <Ref
                     value={p.tx}
                     kind="tx"
                     chainMode={state.chainMode}
+                    cluster={state.cluster}
                     label="tx"
                   />
                   {p.claimTx && (
@@ -485,6 +619,7 @@ function OnChainEvidence({ state }: { state: DemoState }) {
                       value={p.claimTx}
                       kind="tx"
                       chainMode={state.chainMode}
+                      cluster={state.cluster}
                       label="claim tx"
                     />
                   )}
@@ -518,12 +653,20 @@ function ChainStatusBadge({
     );
   }
   if (state.chainMode === "anchor") {
+    const network = state.cluster?.includes("devnet")
+      ? "devnet"
+      : state.cluster?.includes("testnet")
+      ? "testnet"
+      : state.cluster?.includes("localhost") ||
+        state.cluster?.includes("127.0.0.1")
+      ? "local chain"
+      : "mainnet";
     return (
       <Badge
         variant="outline"
         className="border-emerald-500 text-emerald-400 uppercase"
       >
-        Live &middot; local chain
+        Live &middot; {network}
       </Badge>
     );
   }
@@ -534,6 +677,27 @@ function ChainStatusBadge({
     >
       Simulation
     </Badge>
+  );
+}
+
+function PlatformContext() {
+  return (
+    <section className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge
+          variant="outline"
+          className="w-fit border-sky-500/60 text-sky-300 uppercase"
+        >
+          Platform
+        </Badge>
+        <strong className="text-base">Dynamic, provable live markets</strong>
+      </div>
+      <p className="text-sm leading-snug text-muted-foreground">
+        MatchPulse launches the strongest eligible question while the moment
+        still matters. MVP: halftime &middot; total goals, calibrated by TxLINE
+        odds and settled by proof.
+      </p>
+    </section>
   );
 }
 
@@ -577,198 +741,229 @@ function App() {
   const isPending = pending !== null;
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-7 px-5 py-6 pb-16">
-      <header className="flex flex-col gap-3 border-b pb-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1.5">
-            <h1 className="text-4xl font-bold tracking-tight">MatchPulse</h1>
-            <p className="text-base text-muted-foreground">
-              Live sports questions, opened automatically and settled by proof.
+    <div className="mx-auto flex min-h-screen max-w-6xl flex-col gap-3 px-4 py-3">
+      <header className="flex items-center justify-between gap-4 border-b pb-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <h1 className="text-3xl font-bold tracking-tight">MatchPulse</h1>
+            <p className="text-sm text-muted-foreground">
+              The right live market, launched automatically and settled by
+              proof.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {mock && (
-              <Badge
-                variant="outline"
-                className="border-amber-500 bg-amber-950/40 text-amber-400 uppercase"
-              >
-                Mock mode
-              </Badge>
-            )}
-            <ChainStatusBadge state={state} connected={connected} mock={mock} />
-          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Real TxLINE replay &middot; on-chain SOL escrow &middot; TxLINE
+            proof settlement
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Badge variant="outline" className="text-muted-foreground">
-            Real TxLINE replay
-          </Badge>
-          <Badge variant="outline" className="text-muted-foreground">
-            On-chain SOL escrow
-          </Badge>
-          <Badge variant="outline" className="text-muted-foreground">
-            TxLINE proof settlement
-          </Badge>
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          {mock && (
+            <Badge
+              variant="outline"
+              className="border-amber-500 bg-amber-950/40 text-amber-400 uppercase"
+            >
+              Mock
+            </Badge>
+          )}
+          <ChainStatusBadge state={state} connected={connected} mock={mock} />
         </div>
       </header>
 
       <FailureAlert state={state} />
-
       <ProgressStrip state={state} />
 
-      <HalftimeBanner
-        state={state}
-        onContinue={handleContinue}
-        disabled={isPending}
-      />
-
-      <Card>
-        <CardContent className="flex flex-col items-center gap-3 text-center">
-          <div className="flex gap-2.5 text-lg text-muted-foreground">
-            <span>{fixture.participant1}</span>
-            <span className="opacity-60">vs</span>
-            <span>{fixture.participant2}</span>
-          </div>
-          <div className="font-mono text-7xl font-bold leading-none sm:text-8xl">
-            {replay.participant1Goals} &ndash; {replay.participant2Goals}
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <span className="text-lg font-semibold">
-              {humanizePhase(replay.phase)}
-            </span>
-            <Button
-              variant="outline"
-              className="border-sky-500 text-sky-400 hover:bg-sky-950/40"
-              onClick={() => send({ type: "start" })}
-            >
-              {replay.status === "idle"
-                ? "Run live demo"
-                : replay.status === "finished"
-                ? "Replay demo"
-                : "Start"}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {!trigger.fired && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Badge variant="outline" className="text-muted-foreground uppercase">
-            Waiting for halftime
-          </Badge>
-        </div>
-      )}
-
-      {market && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-3xl leading-snug font-bold">
-              {market.question}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <div className="flex flex-wrap gap-2">
-              <MarketStatusBadge status={market.status} />
-              {market.outcome && (
-                <Badge
+      <main className="grid flex-1 content-center items-center gap-3 lg:grid-cols-[0.78fr_1.32fr]">
+        <section className="flex min-w-0 flex-col gap-3">
+          <Card size="sm">
+            <CardContent className="flex min-h-56 flex-col items-center justify-center gap-3 text-center">
+              <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
+                {replay.status === "playing" && (
+                  <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-red-400">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
+                    Live
+                  </span>
+                )}
+                <span>{fixture.participant1}</span>
+                <span className="opacity-50">vs</span>
+                <span>{fixture.participant2}</span>
+                {formatMinute(replay) && (
+                  <span className="font-mono font-semibold text-foreground">
+                    {formatMinute(replay)}
+                  </span>
+                )}
+              </div>
+              <div className="font-mono text-7xl font-bold leading-none">
+                {replay.participant1Goals} &ndash; {replay.participant2Goals}
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="font-semibold">
+                  {humanizePhase(replay.phase)}
+                </span>
+                <Button
+                  size="sm"
                   variant="outline"
-                  className={cn(
-                    "uppercase",
-                    market.outcome === "YES" &&
-                      "border-emerald-500 text-emerald-400",
-                    market.outcome === "NO" && "border-red-500 text-red-400",
-                    market.outcome === "VOID" && "text-muted-foreground"
-                  )}
+                  className="border-sky-500 text-sky-400 hover:bg-sky-950/40"
+                  onClick={() => send({ type: "start" })}
                 >
-                  Outcome: {market.outcome}
-                </Badge>
+                  {replay.status === "idle"
+                    ? "Run demo"
+                    : replay.status === "finished"
+                    ? "Replay"
+                    : "Restart"}
+                </Button>
+              </div>
+              {replay.status === "playing" && !trigger.fired && (
+                <p className="text-xs text-muted-foreground">
+                  Market opens automatically at halftime.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <EventFeed state={state} />
+
+          {state.verification && (
+            <Card
+              size="sm"
+              className={cn(
+                state.verification.validated
+                  ? "border-emerald-500/50"
+                  : "border-red-500/50"
+              )}
+            >
+              <CardContent className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-sm">
+                    {state.verification.validated
+                      ? "TxLINE result proven on-chain"
+                      : "TxLINE proof failed"}
+                  </strong>
+                  {state.verification.tx && (
+                    <Ref
+                      value={state.verification.tx}
+                      kind="tx"
+                      chainMode={state.chainMode}
+                      cluster={state.cluster}
+                      label="proof tx"
+                    />
+                  )}
+                </div>
+                <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
+                  {state.verification.summary}
+                </p>
+              </CardContent>
+            </Card>
+          )}
+        </section>
+
+        <section className="flex min-w-0 flex-col gap-3">
+          <HalftimeBanner
+            state={state}
+            onContinue={handleContinue}
+            disabled={isPending}
+          />
+          <FullTimeBanner state={state} />
+
+          {market ? (
+            <Card size="sm">
+              <CardHeader className="pb-0">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <CardTitle className="max-w-xl text-2xl leading-tight font-bold">
+                    {market.question}
+                  </CardTitle>
+                  <div className="flex shrink-0 flex-wrap gap-1.5">
+                    <MarketStatusBadge status={market.status} />
+                    {market.outcome && (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "uppercase",
+                          market.outcome === "YES" &&
+                            "border-emerald-500 text-emerald-400",
+                          market.outcome === "NO" &&
+                            "border-red-500 text-red-400",
+                          market.outcome === "VOID" && "text-muted-foreground"
+                        )}
+                      >
+                        {market.outcome}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2">
+                <OddsSummary state={state} />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border px-2.5 py-1.5 text-xs">
+                  <span>
+                    Entry{" "}
+                    <strong className="font-mono">{market.stakeSol} SOL</strong>
+                  </span>
+                  <span>
+                    Pool{" "}
+                    <strong className="font-mono">{market.potSol} SOL</strong>
+                  </span>
+                  <span className="text-muted-foreground">
+                    Winning side splits the on-chain escrow
+                  </span>
+                </div>
+                <OnChainEvidence state={state} />
+              </CardContent>
+            </Card>
+          ) : (
+            <PlatformContext />
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <WalletCard
+              wallet="A"
+              state={state}
+              onPredict={handlePredict}
+              onClaim={handleClaim}
+              predictPending={isPending}
+              claimPending={isPending}
+            />
+            <WalletCard
+              wallet="B"
+              state={state}
+              onPredict={handlePredict}
+              onClaim={handleClaim}
+              predictPending={isPending}
+              claimPending={isPending}
+            />
+          </div>
+
+          <details className="group rounded-lg border bg-card/30">
+            <summary className="cursor-pointer list-none px-3 py-2 text-xs font-medium text-muted-foreground select-none">
+              Technical details{" "}
+              <span className="group-open:hidden">(show)</span>
+              <span className="hidden group-open:inline">(hide)</span>
+            </summary>
+            <div className="max-h-40 overflow-y-auto border-t px-3 py-2">
+              <ol className="flex flex-col gap-1.5">
+                {state.timeline.map((entry, i) => (
+                  <li
+                    key={i}
+                    className={cn(
+                      "flex gap-2 border-l-2 pl-2 text-xs",
+                      entry.message.includes("FAILED") && "text-red-400"
+                    )}
+                  >
+                    <span className="whitespace-nowrap font-mono text-muted-foreground">
+                      {formatClock(entry.at)}
+                    </span>
+                    <span>{entry.message}</span>
+                  </li>
+                ))}
+              </ol>
+              {state.chainMode === "anchor" && state.cluster && (
+                <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+                  cluster: {state.cluster}
+                </p>
               )}
             </div>
-            <OddsSummary state={state} />
-            <OnChainEvidence state={state} />
-          </CardContent>
-        </Card>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <WalletCard
-          wallet="A"
-          state={state}
-          onPredict={handlePredict}
-          onClaim={handleClaim}
-          predictPending={isPending}
-          claimPending={isPending}
-        />
-        <WalletCard
-          wallet="B"
-          state={state}
-          onPredict={handlePredict}
-          onClaim={handleClaim}
-          predictPending={isPending}
-          claimPending={isPending}
-        />
-      </div>
-
-      {state.verification && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm uppercase tracking-wide text-muted-foreground">
-              TxLINE verification
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            <Badge
-              variant="outline"
-              className={cn(
-                "w-fit uppercase",
-                state.verification.validated
-                  ? "border-emerald-500 text-emerald-400"
-                  : "border-red-500 text-red-400"
-              )}
-            >
-              {state.verification.validated ? "Result verified" : "Failed"}
-            </Badge>
-            <p className="text-sm">{state.verification.summary}</p>
-            {state.verification.tx && (
-              <Ref
-                value={state.verification.tx}
-                kind="tx"
-                chainMode={state.chainMode}
-                label="proof tx"
-              />
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      <details className="group rounded-lg border p-3">
-        <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground select-none">
-          Technical event log{" "}
-          <span className="text-xs group-open:hidden">(show)</span>
-          <span className="hidden text-xs group-open:inline">(hide)</span>
-        </summary>
-        <ol className="mt-3 flex flex-col gap-2.5">
-          {state.timeline.map((entry, i) => (
-            <li
-              key={i}
-              className={cn(
-                "flex gap-3.5 border-l-2 pl-3 text-sm",
-                entry.message.includes("FAILED") && "text-red-400"
-              )}
-            >
-              <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                {formatClock(entry.at)}
-              </span>
-              <span>{entry.message}</span>
-            </li>
-          ))}
-        </ol>
-      </details>
-
-      {state.chainMode === "anchor" && state.cluster && (
-        <footer className="text-center font-mono text-xs text-muted-foreground">
-          cluster: {state.cluster}
-        </footer>
-      )}
+          </details>
+        </section>
+      </main>
     </div>
   );
 }

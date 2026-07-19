@@ -8,15 +8,31 @@ export type ClientCommand =
   | { type: "claim"; wallet: "A" | "B" } // after settlement
   | { type: "continue" }; // resume second half from the halftime pause
 
+/** One spectator-facing match moment, derived server-side from the replay
+ * stream (goals by score diff, everything else from the action label). */
+export interface MatchEvent {
+  sequence: number;
+  minute?: number; // derived match minute (absent for pre-match records)
+  phase: MatchPhase;
+  kind: "goal" | "var" | "card" | "chance" | "phase" | "info";
+  label: string; // plain-English, e.g. "GOAL — Spain (0-1)"
+}
+
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
   replay: {
     status: "idle" | "playing" | "paused" | "finished"; // "paused" = halftime, market open
     lastSequence: number;
     phase: MatchPhase;
+    minute?: number; // derived match minute of the latest update
     participant1Goals: number;
     participant2Goals: number;
   };
+  /** Spectator event feed, oldest first, capped server-side. */
+  events: MatchEvent[];
+  /** Epoch ms when the second half auto-resumes (both positions in) — lets
+   * the UI render a countdown instead of an abrupt continue. */
+  secondHalfResumeAtMs?: number;
   trigger: { fired: boolean; firedAtSequence?: number };
   threshold?: {
     n: number;

@@ -1,14 +1,30 @@
 # MatchPulse
 
-> When the whistle blows for halftime, a market opens.
+> The right market, at the right moment — settled by proof.
 
-MatchPulse turns halftime into an automatically created, odds-calibrated, verifiably settled micro-market on Solana — the market opens automatically, proves its own outcome on-chain, and makes winners' payouts permissionlessly claimable. Built for the Solana × TxODDS World Cup hackathon.
+Live sports produce thousands of marketable moments, but manually creating, pricing, and settling markets cannot scale with the game. MatchPulse is an autonomous live-sports market engine designed to unlock previously untapped liquidity around moments that are too brief to operate by hand: it detects the moment, selects a compelling provable question, opens the market, and settles the result from verified data.
+
+The implemented MVP proves that complete lifecycle on Solana with one deliberately focused template. At halftime, real TxLINE consensus odds select the closest-to-even valid total-goals question; SOL positions are escrowed on-chain; and a TxLINE Merkle proof authorizes settlement without a human choosing the result. Built for the Solana × TxODDS World Cup hackathon.
 
 ![MatchPulse demo — settled market](docs/assets/demo-settled.png)
 
-## What it does
+## The scalable opportunity
 
-Most prediction markets are created manually before a match, settled by an opaque operator, and paid out on trust. MatchPulse demonstrates that verified live sports data can drive the **complete market lifecycle — including the money** — without a human choosing the question or deciding the result:
+Traditional live markets require an operator to notice an event, choose and price a question, open it quickly, monitor its lifecycle, and later declare the winner. That operational bottleneck leaves much of a match's potential engagement and liquidity uncaptured.
+
+MatchPulse turns market operations into software. The long-term product is a dynamic registry of audited templates that can respond to goals, halftime, cards, corners, match state, and other meaningful events. At each moment, the engine can:
+
+1. **Detect** a meaningful live event from TxLINE.
+2. **Filter** for templates that are still undecided and have a provable settlement path.
+3. **Calibrate** eligible questions from live consensus probabilities, favouring markets near 50/50.
+4. **Create and lock** the selected market according to the template's timing rules.
+5. **Settle and pay** from TxLINE's on-chain proof rather than an operator's assertion.
+
+“Dynamic” does not mean inventing arbitrary, unreviewed bets. Each template defines its trigger, wording, lock condition, odds input, proof keys, and on-chain settlement predicate in advance. The engine dynamically selects parameters—and, as the template registry expands, the strongest eligible template—while settlement remains deterministic and auditable.
+
+## What this MVP proves
+
+The current build implements the first production-shaped template end to end: **a full-match total-goals market opened at halftime**. The narrow template keeps the demonstration concrete while proving the reusable engine boundaries—live trigger, probability calibration, market creation, escrow, locking, proof settlement, and payout.
 
 1. **Detect** — a deterministic rule watches TxLINE score updates; the halftime record of an eligible fixture fires the trigger.
 2. **Calibrate** — TxLINE StablePrice consensus odds pick the question: the total-goals line nearest 50% implied probability becomes the threshold `N` ("Will the match finish with at least N goals?"). If no totals market is available, a specified fallback (`halftimeTotal + 2`) kicks in — odds enhance the market, they never block it.
@@ -19,6 +35,10 @@ Most prediction markets are created manually before a match, settled by an opaqu
 7. **Claim** — winners split the pot equally through a permissionless `claim` instruction; the program pays the position's recorded owner, whoever cranks it. Void markets refund every stake. The authority can never sweep unclaimed payouts (`close_market` rejects until all owed claims are paid).
 
 Every state transition is a visible on-chain transaction.
+
+### Market mechanics in the MVP
+
+TxLINE's displayed probability **calibrates the question; it does not set a share price**. Every participant takes one YES or NO position for a fixed 0.1 SOL stake. All stakes form a pari-mutuel pool and the winning side splits that pool equally. If nobody backed the winning side, every position can reclaim its stake. Odds-based share pricing, AMMs, and variable stakes are future liquidity modules, not claims made by this MVP.
 
 ## Quickstart
 

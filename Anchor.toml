@@ -8,6 +8,9 @@ skip-lint = false
 [programs.localnet]
 matchpulse = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f"
 
+[programs.devnet]
+matchpulse = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f"
+
 [provider]
 cluster = "localnet"
 wallet = ".keys/hackathon-devnet.json"

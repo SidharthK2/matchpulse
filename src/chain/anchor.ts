@@ -21,11 +21,18 @@ export type { TxLineProofNode, TxLineStatValidationResponse } from "./types.ts";
  * Keeper authority = `.keys/hackathon-devnet.json` (signs create/lock/
  * settle/void). Demo wallets "A"/"B" = `.keys/demo-wallet-a.json` /
  * `.keys/demo-wallet-b.json`, generated on first use if missing (that
- * directory is gitignored). All three are funded via requestAirdrop against
- * the local validator on first use.
+ * directory is gitignored).
+ *
+ * Funding on first use is cluster-aware: against a local validator all
+ * three keys are topped up via requestAirdrop; against a public cluster
+ * (MATCHPULSE_RPC_URL, e.g. devnet) airdrops are rate-limited and small,
+ * so the demo wallets are instead funded by transfer from the authority,
+ * which must already hold a little SOL (faucet.solana.com).
  */
 
-const RPC_URL = "http://localhost:8899";
+const RPC_URL = process.env.MATCHPULSE_RPC_URL ?? "http://localhost:8899";
+const IS_LOCAL_CLUSTER =
+  RPC_URL.includes("localhost") || RPC_URL.includes("127.0.0.1");
 const TEMPLATE_TOTAL_GOALS = 1;
 
 // TxODDS' txoracle program (devnet) — see docs/MATCHPULSE_SPEC.md's "TxLINE
@@ -46,6 +53,12 @@ const OUTCOME_VOID = 2;
 
 const MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
 const AIRDROP_LAMPORTS = 10 * anchor.web3.LAMPORTS_PER_SOL;
+
+// Public-cluster funding (transfers from the authority, not airdrops):
+// enough for the 0.1 SOL stake + fees + position rent, with headroom.
+const PUBLIC_WALLET_MIN_LAMPORTS = 0.15 * anchor.web3.LAMPORTS_PER_SOL;
+const PUBLIC_WALLET_TOPUP_LAMPORTS = 0.2 * anchor.web3.LAMPORTS_PER_SOL;
+const PUBLIC_AUTHORITY_MIN_LAMPORTS = 0.1 * anchor.web3.LAMPORTS_PER_SOL;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -211,15 +224,19 @@ export class AnchorChainClient implements ChainClient {
     this.program = new Program(idl, provider);
   }
 
-  /** Funds authority + demo wallets A/B on first use (local validator only). */
+  /** Funds authority + demo wallets A/B on first use, cluster-aware (see
+   * module doc): airdrops locally, transfers from the authority on public
+   * clusters. */
   private async ensureFunded(): Promise<void> {
     if (!this.fundingPromise) {
-      this.fundingPromise = this.fundAll();
+      this.fundingPromise = IS_LOCAL_CLUSTER
+        ? this.fundAllLocal()
+        : this.fundAllPublic();
     }
     return this.fundingPromise;
   }
 
-  private async fundAll(): Promise<void> {
+  private async fundAllLocal(): Promise<void> {
     for (const keypair of [this.authority, this.walletA, this.walletB]) {
       const balance = await this.connection.getBalance(keypair.publicKey);
       if (balance >= MIN_LAMPORTS) continue;
@@ -232,6 +249,33 @@ export class AnchorChainClient implements ChainClient {
         { signature: sig, ...latestBlockhash },
         "confirmed"
       );
+    }
+  }
+
+  private async fundAllPublic(): Promise<void> {
+    const authorityBalance = await this.connection.getBalance(
+      this.authority.publicKey
+    );
+    if (authorityBalance < PUBLIC_AUTHORITY_MIN_LAMPORTS) {
+      throw new Error(
+        `AnchorChainClient: authority ${this.authority.publicKey.toBase58()} ` +
+          `holds ${authorityBalance / anchor.web3.LAMPORTS_PER_SOL} SOL on ` +
+          `${RPC_URL} — top it up (e.g. faucet.solana.com on devnet) so it ` +
+          `can fund the demo wallets and pay fees.`
+      );
+    }
+    for (const keypair of [this.walletA, this.walletB]) {
+      const balance = await this.connection.getBalance(keypair.publicKey);
+      if (balance >= PUBLIC_WALLET_MIN_LAMPORTS) continue;
+      const transferIx = anchor.web3.SystemProgram.transfer({
+        fromPubkey: this.authority.publicKey,
+        toPubkey: keypair.publicKey,
+        lamports: PUBLIC_WALLET_TOPUP_LAMPORTS,
+      });
+      const tx = new anchor.web3.Transaction().add(transferIx);
+      await anchor.web3.sendAndConfirmTransaction(this.connection, tx, [
+        this.authority,
+      ]);
     }
   }
 

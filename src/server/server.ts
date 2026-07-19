@@ -37,7 +37,9 @@ const htHoldMs = Number(process.env.MATCHPULSE_HT_HOLD_MS ?? 180_000);
 
 const chainMode: "memory" | "anchor" =
   process.env.MATCHPULSE_CHAIN === "anchor" ? "anchor" : "memory";
-const cluster = "http://localhost:8899";
+// Must match AnchorChainClient's RPC (same env var) — the UI derives its
+// explorer links (custom localhost vs ?cluster=devnet) from this value.
+const cluster = process.env.MATCHPULSE_RPC_URL ?? "http://localhost:8899";
 const chainClientFactory: () => ChainClient =
   chainMode === "anchor"
     ? () => new AnchorChainClient()

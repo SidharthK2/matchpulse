@@ -1,5 +1,6 @@
 {
   "name": "matchpulse",
+  "description": "An autonomous live-sports market engine: the right provable market, launched at the right moment and settled on Solana.",
   "license": "ISC",
   "scripts": {
     "lint:fix": "prettier \"*/**/*{.js,.ts}\" -w",
@@ -10,6 +11,7 @@
     "demo:mock": "MATCHPULSE_FIXTURE=mock node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/server/server.ts",
     "demo:local": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
     "demo:local:yes": "MATCHPULSE_FIXTURE=mock MATCHPULSE_MOCK_VARIANT=yes node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
+    "demo:devnet": "MATCHPULSE_CHAIN=anchor MATCHPULSE_RPC_URL=https://api.devnet.solana.com node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/server/server.ts",
     "smoke:engine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine.smoke.ts && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine-captured.smoke.ts",
     "typecheck": "tsc --noEmit -p tsconfig.txodds.json",
     "check": "pnpm lint && pnpm typecheck && anchor test --validator legacy"
