@@ -267,8 +267,9 @@ fields must be removed?
 ## Final submission checklist
 
 - [x] Make `https://github.com/SidharthK2/matchpulse` public.
-- [ ] Test the repository and Pages MVP in a signed-out browser.
-- [ ] Publish and verify the GitHub Pages MVP URL above.
+- [x] Verify the repository and Pages MVP are publicly accessible without an
+      account; confirm the demo fits 1280×720 without scrolling.
+- [x] Publish and verify the GitHub Pages MVP and hosted MP4 URLs above.
 - [ ] Upload the final demo to public Loom/YouTube and replace
       `PUBLIC_VIDEO_URL_REQUIRED`.
 - [ ] Deploy program `C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK` to
