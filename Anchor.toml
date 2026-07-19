@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-matchpulse = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f"
+matchpulse = "C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK"
 
 [programs.devnet]
-matchpulse = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f"
+matchpulse = "C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK"
 
 [provider]
 cluster = "localnet"

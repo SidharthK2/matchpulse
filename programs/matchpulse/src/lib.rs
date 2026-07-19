@@ -10,7 +10,7 @@
 
 use anchor_lang::prelude::*;
 
-declare_id!("68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f");
+declare_id!("C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK");
 
 // Typed CPI into TxODDS' txoracle program (see
 // `programs/matchpulse/idls/txoracle.json`, copied verbatim from
@@ -244,7 +244,7 @@ pub mod matchpulse {
     ///
     /// `validate_stat_v2` is declared to return `bool` rather than reverting
     /// on a false predicate (confirmed empirically: see
-    /// `tests/matchpulse_settle_with_proof.ts`, which settles the same real
+    /// `tests/matchpulse-settle-with-proof.ts`, which settles the same real
     /// proof as both NO — succeeds — and YES — fails via `InvalidProof`
     /// without a CPI panic/revert). Both semantics are handled regardless:
     /// a `false` return is rejected by the `require!` below, and if the
@@ -317,9 +317,12 @@ pub mod matchpulse {
         let cpi_accounts = txoracle::cpi::accounts::ValidateStatV2 {
             daily_scores_merkle_roots: ctx.accounts.daily_scores_merkle_roots.to_account_info(),
         };
-        let is_valid =
-            txoracle::cpi::validate_stat_v2(CpiContext::new(cpi_program_id, cpi_accounts), payload, strategy)?
-                .get();
+        let is_valid = txoracle::cpi::validate_stat_v2(
+            CpiContext::new(cpi_program_id, cpi_accounts),
+            payload,
+            strategy,
+        )?
+        .get();
         require!(is_valid, ErrorCode::InvalidProof);
 
         let market = &mut ctx.accounts.market;
@@ -643,7 +646,9 @@ pub mod error {
         InvalidStake,
         #[msg("checked math overflow/underflow")]
         MathOverflow,
-        #[msg("this position has nothing to claim (loser of a settled market, or already refunded)")]
+        #[msg(
+            "this position has nothing to claim (loser of a settled market, or already refunded)"
+        )]
         NothingToClaim,
         #[msg("close_position requires the position's payout to be claimed first")]
         PayoutNotClaimed,

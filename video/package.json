@@ -1,0 +1,36 @@
+{
+  "name": "matchpulse-video",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "capture": "tsx scripts/capture-demo.ts",
+    "voice:local": "tsx scripts/generate-local-voice.ts",
+    "voice:elevenlabs": "tsx scripts/generate-elevenlabs-voice.ts",
+    "studio": "remotion studio src/index.ts",
+    "render:raw": "remotion render src/index.ts MatchPulseDemo out/matchpulse-demo-raw.mp4 --codec=h264 --crf=18 --concurrency=2",
+    "master": "tsx scripts/master-video.ts",
+    "render": "pnpm render:raw && pnpm master",
+    "build": "pnpm typecheck && pnpm render && pnpm qa",
+    "finalize:elevenlabs": "pnpm voice:elevenlabs && pnpm build",
+    "qa": "tsx scripts/qa-video.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.2.9",
+    "@remotion/cli": "4.0.490",
+    "@remotion/media": "4.0.490",
+    "playwright-core": "1.59.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.490",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  }
+}

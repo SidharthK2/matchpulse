@@ -1,4 +1,4 @@
-# MatchPulse internal contracts (v1.1 build)
+# MatchPulse internal contracts (v1.3.2 build)
 
 Authoritative boundary definitions between the three components. If a contract
 must change, change this file first. Product scope lives in
@@ -14,24 +14,30 @@ Components and directory ownership:
 
 ```ts
 export type MatchPhase =
-  | "PRE" | "H1" | "HT" | "H2" | "FINAL" | "ABANDONED" | "OTHER";
+  | "PRE"
+  | "H1"
+  | "HT"
+  | "H2"
+  | "FINAL"
+  | "ABANDONED"
+  | "OTHER";
 
 export interface ScoreUpdate {
-  fixtureId: string;        // decimal string of TxLINE i64
+  fixtureId: string; // decimal string of TxLINE i64
   sequence: number;
-  observedAt: string;       // ISO-8601
+  observedAt: string; // ISO-8601
   phase: MatchPhase;
   participant1Goals: number;
   participant2Goals: number;
-  action: string;           // free-form label, e.g. "goal", "phase_change", "game_finalised"
-  rawPayloadHash: string;   // sha256 hex of exact raw payload bytes
+  action: string; // free-form label, e.g. "goal", "phase_change", "game_finalised"
+  rawPayloadHash: string; // sha256 hex of exact raw payload bytes
 }
 
 export interface OddsObservation {
   fixtureId: string;
   observedAt: string;
-  totalsLine: number;       // e.g. 3.5
-  overImpliedPct: number;   // de-margined, 0..100
+  totalsLine: number; // e.g. 3.5
+  overImpliedPct: number; // de-margined, 0..100
   underImpliedPct: number;
   rawPayloadHash: string;
 }
@@ -42,7 +48,8 @@ consumes these.
 
 ## 2. On-chain program interface
 
-Program name `matchpulse`, ID `68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f`.
+Program name `matchpulse`, ID
+[`C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK`](https://explorer.solana.com/address/C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK?cluster=devnet).
 
 Market PDA: seeds `["market", fixture_id.to_le_bytes() /* i64, 8 bytes */, [template_id] /* u8, 1 byte */]`.
 Position PDA: seeds `["position", market.key(), user.key()]`.
@@ -92,9 +99,10 @@ create_market(fixture_id: i64, template_id: u8, threshold: u8,
               requires_proof: bool)
   signer: authority (keeper). init Market. Requires threshold >
   halftime total, template_id == 1, and stake_lamports > 0.
-  requires_proof pins the market to proof-only settlement: the keeper
-  sets it true whenever a TxLINE settlement proof exists for the
-  fixture.
+  requires_proof pins YES/NO settlement to the proof instruction: the
+  keeper sets it true when a TxLINE settlement proof exists. This flag
+  is supplied by the creator rather than independently verified on-chain;
+  even when true, authority void remains possible while Open/Locked.
 
 predict(prediction: u8)
   signer: user (any wallet). init Position AND transfers
@@ -118,11 +126,13 @@ settle_market(outcome: u8, settlement_sequence: u64,
               settlement_proof_hash: [u8; 32])
   signer: authority. Keeper-submitted FALLBACK path, permitted ONLY when
   market.requires_proof == false (rejects with ProofRequired otherwise —
-  the authority cannot bypass proof settlement on a proof-backed
-  market). Locked -> Settled. outcome must be 0 or 1.
+  the authority cannot use this fallback to write a YES/NO outcome on a
+  proof-pinned market). Locked -> Settled. outcome must be 0 or 1.
 
 void_market()
-  signer: authority. Open|Locked -> Void. Sets outcome = 2.
+  signer: authority. Open|Locked -> Void. Sets outcome = 2. The program
+  does not receive or verify an abandonment reason; restricting this to
+  documented failure conditions is keeper policy, not an on-chain proof.
 
 close_position()
   signer: authority. Market must be Settled or Void. Requires the
@@ -149,17 +159,32 @@ validator can re-init the deterministic Market PDA (AnchorChainClient
 sweeps a finished market before create_market; an Open/Locked market is
 never swept).
 
+### Trust boundary
+
+- `create_market`, `lock_market`, and `void_market` are authority actions.
+  The program records but does not oracle-verify the supplied halftime score,
+  threshold, odds flag, opening sequence/hash, or `requires_proof` flag.
+- Once a market has `requires_proof == true`, `settle_market` cannot set a
+  YES/NO outcome. `settle_market_with_proof` is permissionless, constructs the
+  predicate from stored market state, and pins the proof to the stored fixture,
+  stat keys 1/2, and period 100.
+- Authority void remains available from Open or Locked even on a proof-pinned
+  market. It refunds positions and cannot redirect the pot, but the program
+  does not prove why the market was voided.
+- Consequently, the captured demo's YES/NO outcome is proof-enforced; market
+  creation/locking availability and the decision to void remain keeper-trusted.
+
 ## 3. ChainClient interface (keeper ↔ chain)
 
 The keeper never imports Anchor directly; it talks through this interface.
 `src/chain/types.ts` defines it; `src/chain/memory.ts` provides
 `InMemoryChainClient` (used by engine smoke tests and mock demo mode);
-`src/chain/anchor.ts` (integration step) implements it against the deployed
-program.
+`src/chain/anchor.ts` implements it against the deployed program and TxODDS
+txoracle.
 
 ```ts
 export interface ChainMarket {
-  address: string;          // base58
+  address: string; // base58
   status: "open" | "locked" | "settled" | "void";
   outcome?: "YES" | "NO" | "VOID";
   stakeLamports: number;
@@ -168,46 +193,60 @@ export interface ChainMarket {
 }
 
 export interface ChainClient {
+  readonly simulatesProofs?: boolean;
   createMarket(args: {
-    fixtureId: string; threshold: number; oddsDerived: boolean;
+    fixtureId: string;
+    threshold: number;
+    oddsDerived: boolean;
     openingSequence: number;
-    halftimeParticipant1Goals: number; halftimeParticipant2Goals: number;
-    openingPayloadHash: string;   // sha256 hex
-    stakeLamports: number;        // fixed stake per position (keeper-chosen)
-    requiresProof: boolean;       // true when a TxLINE proof exists for the fixture
+    halftimeParticipant1Goals: number;
+    halftimeParticipant2Goals: number;
+    openingPayloadHash: string; // sha256 hex
+    stakeLamports: number;
+    requiresProof: boolean;
   }): Promise<ChainMarket>;
-  predict(wallet: "A" | "B", prediction: "YES" | "NO"):
-    Promise<{ positionAddress: string; tx: string }>;
-  claim(wallet: "A" | "B"):
-    Promise<{ tx: string; payoutLamports: number }>;
+  predict(
+    wallet: "A" | "B",
+    prediction: "YES" | "NO"
+  ): Promise<{ positionAddress: string; tx: string }>;
+  claim(wallet: "A" | "B"): Promise<{ tx: string; payoutLamports: number }>;
   lockMarket(): Promise<{ tx: string }>;
   settleMarket(args: {
-    outcome: "YES" | "NO"; settlementSequence: number;
+    outcome: "YES" | "NO";
+    settlementSequence: number;
     settlementProofHash: string;
+  }): Promise<{ tx: string }>;
+  settleMarketWithProof?(args: {
+    outcome: "YES" | "NO";
+    proof: TxLineStatValidationResponse;
   }): Promise<{ tx: string }>;
   voidMarket(): Promise<{ tx: string }>;
   getMarket(): Promise<ChainMarket | null>;
 }
 ```
 
-Demo wallets "A" and "B" are pre-funded local keypairs owned by the
-server (spec: auto-submitted predictions; no wallet-adapter).
+Demo wallets "A" and "B" are server-held keypairs generated under the ignored
+`.keys/` directory and funded by the local harness (no wallet-adapter). The
+rotated program identity is a separate ignored key at
+`.keys/matchpulse-program-keypair.json`; it must be supplied by the repository
+owner before a fresh local deployment.
 
 ## 4. Server ↔ UI WebSocket protocol
 
 Server: HTTP + WebSocket on **port 8787**. `GET /` serves the built UI
 (`app/dist`); WS endpoint at path `/ws`. The server pushes the FULL
 `DemoState` snapshot (JSON) on connect and after every state change. The
-client sends commands; the server is the only authority.
+client sends demo commands; the server orchestrates the keeper and the two
+server-held demo wallets.
 
 Client → server:
 
 ```ts
 type ClientCommand =
-  | { type: "start" }                                   // start/restart replay
+  | { type: "start" } // start/restart replay
   | { type: "predict"; wallet: "A" | "B"; prediction: "YES" | "NO" }
-  | { type: "claim"; wallet: "A" | "B" }                // after settlement
-  | { type: "continue" };                               // resume second half from the halftime pause
+  | { type: "claim"; wallet: "A" | "B" } // after settlement
+  | { type: "continue" }; // resume second half from the halftime pause
 ```
 
 Server → client (every message is the whole state):
@@ -216,10 +255,10 @@ Server → client (every message is the whole state):
 export interface DemoState {
   fixture: { fixtureId: string; participant1: string; participant2: string };
   replay: {
-    status: "idle" | "playing" | "paused" | "finished";  // "paused" = halftime, market open, waiting for positions/continue
+    status: "idle" | "playing" | "paused" | "finished"; // "paused" = halftime, market open, waiting for positions/continue
     lastSequence: number;
     phase: MatchPhase;
-    minute?: number;            // derived match minute of the latest update (absent pre-match)
+    minute?: number; // derived match minute of the latest update (absent pre-match)
     participant1Goals: number;
     participant2Goals: number;
   };
@@ -230,7 +269,7 @@ export interface DemoState {
     minute?: number;
     phase: MatchPhase;
     kind: "goal" | "var" | "card" | "chance" | "phase" | "info";
-    label: string;              // plain-English, e.g. "GOAL — Spain (0-1)"
+    label: string; // plain-English, e.g. "GOAL — Spain (0-1)"
   }>;
   // Epoch ms when the second half auto-resumes (set once both demo wallets
   // hold positions) — the UI renders a countdown from it.
@@ -239,33 +278,35 @@ export interface DemoState {
   threshold?: {
     n: number;
     oddsDerived: boolean;
-    oddsLine?: number;          // present when oddsDerived
+    oddsLine?: number; // present when oddsDerived
     overImpliedPct?: number;
   };
   market?: {
     address: string;
     status: "open" | "locked" | "settled" | "void";
-    question: string;           // "Will the match finish with at least N goals?"
+    question: string; // "Will the match finish with at least N goals?"
     outcome?: "YES" | "NO" | "VOID";
     halftimeParticipant1Goals: number;
     halftimeParticipant2Goals: number;
     openingSequence: number;
-    stakeSol: number;           // fixed stake per position, in SOL (e.g. 0.1)
-    potSol: number;             // total staked, in SOL
+    stakeSol: number; // fixed stake per position, in SOL (e.g. 0.1)
+    potSol: number; // total staked, in SOL
     txs: { create?: string; lock?: string; settle?: string; void?: string };
   };
   positions: Array<{
-    wallet: "A" | "B"; address: string;
-    prediction: "YES" | "NO"; tx: string;
+    wallet: "A" | "B";
+    address: string;
+    prediction: "YES" | "NO";
+    tx: string;
     claimed: boolean;
-    payoutSol?: number;         // present once claimed (0 for a rejected/loser claim never happens — losers can't claim)
+    payoutSol?: number; // present once claimed (0 for a rejected/loser claim never happens — losers can't claim)
     claimTx?: string;
   }>;
   verification?: { validated: boolean; summary: string; tx?: string };
-  winners: string[];            // wallet labels, e.g. ["A"]
-  timeline: Array<{ at: string; message: string }>;   // lifecycle log, oldest first
+  winners: string[]; // wallet labels, e.g. ["A"]
+  timeline: Array<{ at: string; message: string }>; // lifecycle log, oldest first
   chainMode: "memory" | "anchor";
-  cluster?: string;             // RPC url when chainMode === "anchor"
+  cluster?: string; // RPC url when chainMode === "anchor"
 }
 ```
 
@@ -298,8 +339,9 @@ whose nearest-50% line is 3.5 (so N = 4 and the mock match, finishing 2-1,
 settles NO — a deliberately non-obvious outcome; the demo script may also use
 a 3-goal finish variant to settle YES).
 
-Both files clearly labeled mock. Real captured TxLINE payloads replace them
-later per the spec's Demo fixture section.
+Both files are clearly labelled mock and remain for isolated tests. The real
+captured TxLINE fixture under `fixtures/captured/` is the default replay used by
+`pnpm demo:local`.
 
 ## 6. Conventions
 

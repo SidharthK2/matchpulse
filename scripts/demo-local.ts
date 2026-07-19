@@ -10,13 +10,20 @@
  * $HOME/.local/share/solana/install/active_release/bin the same way
  * CONTRACTS.md's "Anchor tests" convention does.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import * as anchor from "@anchor-lang/core";
 
 const RPC_URL = "http://localhost:8899";
-const PROGRAM_ID = "68R9rPV4Sy891v68SatEaFAqrxnnUVinULfS1zGCzo7f";
+const PROGRAM_ID = "C9LywjeC78XKzNEnxC3RAoXKeWfNhBMQ6MwVi3g5jYYK";
 // TxODDS' txoracle program (devnet) + the daily_scores_merkle_roots PDA
 // covering fixture 18237038 (France v Spain, seq 1026, epoch_day 20648).
 // See Anchor.toml's [test.validator] comments and
@@ -33,15 +40,23 @@ const VALIDATOR_TIMEOUT_MS = 60_000;
 const DEPLOY_MIN_LAMPORTS = 5 * anchor.web3.LAMPORTS_PER_SOL;
 const DEPLOY_AIRDROP_LAMPORTS = 20 * anchor.web3.LAMPORTS_PER_SOL;
 const authorityKeyPath = join(process.cwd(), ".keys", "hackathon-devnet.json");
+const programIdentityKeyPath = join(
+  process.cwd(),
+  ".keys",
+  "matchpulse-program-keypair.json"
+);
 
 // Fresh clones have no .keys/ (gitignored) — generate the demo authority
 // keypair on first run so `pnpm demo:local` works from a bare checkout.
 if (!existsSync(authorityKeyPath)) {
-  mkdirSync(join(process.cwd(), ".keys"), { recursive: true });
+  const keysDir = join(process.cwd(), ".keys");
+  mkdirSync(keysDir, { recursive: true, mode: 0o700 });
+  chmodSync(keysDir, 0o700);
   const generated = anchor.web3.Keypair.generate();
   writeFileSync(
     authorityKeyPath,
-    JSON.stringify(Array.from(generated.secretKey))
+    JSON.stringify(Array.from(generated.secretKey)),
+    { mode: 0o600 }
   );
   // eslint-disable-next-line no-console
   console.log(
@@ -142,6 +157,32 @@ async function ensureAuthorityFunded(
   );
 }
 
+/** Install the ignored program identity where Anchor expects it. */
+function installProgramIdentity(): void {
+  if (!existsSync(programIdentityKeyPath)) {
+    throw new Error(
+      `Missing ${programIdentityKeyPath}. Generate a program identity before deploying; never commit it.`
+    );
+  }
+
+  const secret = Uint8Array.from(
+    JSON.parse(readFileSync(programIdentityKeyPath, "utf8"))
+  );
+  const identity = anchor.web3.Keypair.fromSecretKey(secret);
+  if (identity.publicKey.toBase58() !== PROGRAM_ID) {
+    throw new Error(
+      `Program identity mismatch: ${identity.publicKey.toBase58()} != ${PROGRAM_ID}`
+    );
+  }
+
+  chmodSync(programIdentityKeyPath, 0o600);
+  const targetDir = join(process.cwd(), "target", "deploy");
+  const targetPath = join(targetDir, "matchpulse-keypair.json");
+  mkdirSync(targetDir, { recursive: true });
+  copyFileSync(programIdentityKeyPath, targetPath);
+  chmodSync(targetPath, 0o600);
+}
+
 async function ensureProgramDeployed(): Promise<void> {
   const connection = new anchor.web3.Connection(RPC_URL, "confirmed");
   const info = await connection.getAccountInfo(
@@ -151,6 +192,7 @@ async function ensureProgramDeployed(): Promise<void> {
     console.log(`Program ${PROGRAM_ID} already deployed.`);
     return;
   }
+  installProgramIdentity();
   await ensureAuthorityFunded(connection);
   console.log(
     `Program ${PROGRAM_ID} not found on-chain — deploying with \`anchor deploy\`...`
@@ -159,24 +201,6 @@ async function ensureProgramDeployed(): Promise<void> {
   // its IDL, which the anchor chain client reads at runtime) first.
   const soPath = join(process.cwd(), "target", "deploy", "matchpulse.so");
   const idlJsonPath = join(process.cwd(), "target", "idl", "matchpulse.json");
-  // The program keypair must match declare_id!, but target/ is gitignored —
-  // install the committed keypair (program-keypair.json) so a fresh clone
-  // deploys at the declared address instead of a random one (which fails
-  // with DeclaredProgramIdMismatch). NOTE: this is the program account
-  // IDENTITY keypair, committed for reproducible local demos only — anyone
-  // holding it can occupy this address on clusters where the program is
-  // not yet deployed. Never reuse this identity for a production program.
-  const programKeypairPath = join(
-    process.cwd(),
-    "target",
-    "deploy",
-    "matchpulse-keypair.json"
-  );
-  const committedKeypairPath = join(process.cwd(), "program-keypair.json");
-  if (!existsSync(programKeypairPath) && existsSync(committedKeypairPath)) {
-    mkdirSync(join(process.cwd(), "target", "deploy"), { recursive: true });
-    writeFileSync(programKeypairPath, readFileSync(committedKeypairPath));
-  }
   if (!existsSync(soPath) || !existsSync(idlJsonPath)) {
     // eslint-disable-next-line no-console
     console.log("target/ artifacts missing — running `anchor build` first...");

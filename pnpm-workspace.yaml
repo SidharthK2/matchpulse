@@ -1,5 +1,6 @@
 packages:
   - "app"
+  - "video"
 allowBuilds:
   bufferutil: false
   esbuild: true

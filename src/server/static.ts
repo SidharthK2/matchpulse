@@ -10,9 +10,23 @@ const MIME_TYPES: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".mp4": "video/mp4",
   ".ico": "image/x-icon",
   ".map": "application/json; charset=utf-8",
 };
+
+const APP_BASE_PATH = "/matchpulse";
+
+/** The Pages build uses /matchpulse/ as its asset base. Accept that prefix
+ * locally too, so the same build remains usable with the real demo server. */
+function stripAppBasePath(pathname: string): string {
+  if (pathname === APP_BASE_PATH || pathname === `${APP_BASE_PATH}/`)
+    return "/";
+  if (pathname.startsWith(`${APP_BASE_PATH}/`)) {
+    return pathname.slice(APP_BASE_PATH.length);
+  }
+  return pathname;
+}
 
 const PLACEHOLDER_HTML = `<!doctype html>
 <html>
@@ -51,7 +65,8 @@ export function serveStatic(
   }
 
   const url = new URL(req.url ?? "/", "http://localhost");
-  let relativePath = url.pathname === "/" ? "/index.html" : url.pathname;
+  const pathname = stripAppBasePath(url.pathname);
+  let relativePath = pathname === "/" ? "/index.html" : pathname;
 
   // Prevent path traversal outside app/dist.
   const safeRelative = normalize(relativePath).replace(/^(\.\.[/\\])+/, "");
