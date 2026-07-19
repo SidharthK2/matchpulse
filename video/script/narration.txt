@@ -1,0 +1,11 @@
+Live sports create thousands of moments fans could predict, but each market needs someone to design, open, close, and resolve it. Manual workflows cannot keep pace with the game.
+
+MatchPulse turns those moments into autonomous, provable markets. It reads sports data, selects a predefined template, opens on Solana, and settles from evidence—not an operator’s decision.
+
+Here, we use a real captured TxLINE replay of France versus Spain. The shipped MVP implements one template: total goals after halftime. When halftime is detected, MatchPulse reads the game state and TxLINE odds, then chooses the closest-to-even question: will there be at least three goals?
+
+Those odds calibrate which question is compelling. They do not price a share or determine the payout. Here, each player makes a fixed 0.1 SOL stake using local or devnet funds. One chooses yes, the other no, and the combined 0.2 SOL moves into on-chain escrow.
+
+As the second half begins, betting locks automatically. The final score arrives. MatchPulse never asks an administrator to declare the result. It verifies the TxLINE Merkle proof, pins the settlement evidence, and resolves the market to no.
+
+Now the winning player claims the full 0.2 SOL pool directly from escrow. From trigger, to market, to proof, to payout, the complete lifecycle is visible and verifiable on-chain. This halftime question is the first template, not the limit. The long-term product is a registry of dynamic, audited templates that can launch markets around meaningful moments across every match—capturing live-sports liquidity that manual creation leaves untouched.

@@ -8,18 +8,18 @@ credentials obtained via the documented devnet free-tier subscription flow
 
 ## Fixture identity
 
-| Field | Value |
-|---|---|
-| Fixture ID | `18237038` |
-| Competition | World Cup (`CompetitionId=72`) |
-| Participant 1 (home) | France (`Participant1Id=1999`) |
-| Participant 2 (away) | Spain (`Participant2Id=3021`) |
-| Kickoff (`StartTime`) | `1784055600000` ms → 2026-07-14T19:00:00.000Z |
-| Halftime score | France 0 – Spain 1 |
-| Final score | France 0 – Spain 2 |
-| Result | Finished in regulation (no extra time, no penalties) |
+| Field                 | Value                                                |
+| --------------------- | ---------------------------------------------------- |
+| Fixture ID            | `18237038`                                           |
+| Competition           | World Cup (`CompetitionId=72`)                       |
+| Participant 1 (home)  | France (`Participant1Id=1999`)                       |
+| Participant 2 (away)  | Spain (`Participant2Id=3021`)                        |
+| Kickoff (`StartTime`) | `1784055600000` ms → 2026-07-14T19:00:00.000Z        |
+| Halftime score        | France 0 – Spain 1                                   |
+| Final score           | France 0 – Spain 2                                   |
+| Result                | Finished in regulation (no extra time, no penalties) |
 
-Selected from three real candidate fixtures already referenced in
+Selected from four real candidate fixtures already referenced in
 `github.com/txodds/tx-on-chain`'s own example script comments (all within the
 14-day/6-hour capture window, "today" = 2026-07-18):
 
@@ -57,6 +57,23 @@ matchpulse repo root, using:
   `38Gy6GLGAtDY1riwKzE264EqxsxR9qVvnmpcowtnLnE7Dhnw2Dagvr73KGD6AR2yYTXttRaJgM4aekp6Gzq5Zrr4`
   (devnet).
 
+The shipped demo and tests read these committed files and make **no TxLINE API
+requests at runtime**. No `.env`, TxLINE token, or API key is required unless
+you intentionally recapture or replace the fixture.
+
+### Exact requests used
+
+Each authenticated GET used both `Authorization: Bearer <guest JWT>` and
+`X-Api-Token: <activated token>` headers.
+
+| Purpose               | Exact request                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| Guest JWT             | `POST https://txline-dev.txodds.com/auth/guest/start`                                                   |
+| Historical scores     | `GET https://txline-dev.txodds.com/api/scores/historical/18237038`                                      |
+| Fixture validation    | `GET https://txline-dev.txodds.com/api/fixtures/validation?fixtureId=18237038&timestamp=1784063054751`  |
+| Halftime odds         | `GET https://txline-dev.txodds.com/api/odds/snapshot/18237038?asOf=1784058876702`                       |
+| Final goal-stat proof | `GET https://txline-dev.txodds.com/api/scores/stat-validation?fixtureId=18237038&seq=1026&statKeys=1,2` |
+
 ### Files
 
 - **`fixture-meta.json`** — `GET /api/fixtures/validation?fixtureId=18237038&timestamp=1784063054751`
@@ -71,8 +88,8 @@ matchpulse repo root, using:
   - **Halftime (`Action: "halftime_finalised"`): `Seq=478`**
   - **Final (`Action: "game_finalised"`, `StatusId=100`): `Seq=1026`**
 - **`odds.json`** — `GET /api/odds/snapshot/18237038?asOf=1784058876702`
-  (`1784058876702` = the halftime record's `Ts`, i.e. odds *as they stood at
-  halftime*, not a snapshot taken at capture time). See "Odds replayability
+  (`1784058876702` = the halftime record's `Ts`, i.e. odds _as they stood at
+  halftime_, not a snapshot taken at capture time). See "Odds replayability
   finding" below.
 - **`proofs.json`** — `GET /api/scores/stat-validation?fixtureId=18237038&seq=1026&statKeys=1,2`,
   i.e. the Merkle proof for goal stat keys `1` (participant1 goals) and `2`
@@ -108,10 +125,10 @@ fixture" convenience.
 
 ## Real field-name deviations from the spec's assumed shapes
 
-The spec (`docs/CONTRACTS.md`, `docs/MATCHPULSE_SPEC.md`) and the hand-written
-mock fixtures (`fixtures/mock-*.json`) assumed shapes that do **not** match
-the real TxLINE payloads. The adapter (`src/txodds/`) will need to be rewired
-against these real shapes:
+The original spec assumptions and hand-written mock fixtures
+(`fixtures/mock-*.json`) used shapes that do **not** match the real TxLINE
+payloads. The shipped adapter in `src/txodds/adapter.ts` handles these observed
+differences:
 
 1. **`/scores/historical/{fixtureId}` does not return a JSON array.** It
    returns a body of concatenated Server-Sent-Events frames —
@@ -156,16 +173,22 @@ against these real shapes:
    the plain fixture id: `FixtureId=281474994947694` decodes to
    `pureFixtureId = packedId % 2^48 = 18237038` and
    `gameState = floor(packedId / 2^48) = 1` ("Scheduled" — this reflects the
-   fixture's state as of the *daily fixture-root* window used for the
+   fixture's state as of the _daily fixture-root_ window used for the
    on-chain proof, not the live match state at capture time).
 
 ## Re-running for a different fixture
 
-```
-TXLINE_FIXTURE_ID=<id> node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/txline/capture.ts
-# or
+```bash
+cp .env.example .env
+# Fill in TXLINE_API_TOKEN, then explicitly export the file. The script does
+# not auto-load .env.
+set -a
+source .env
+set +a
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/txline/capture.ts <id>
 ```
 
-Requires `.env` (gitignored) populated with `TXLINE_API_BASE_URL`,
-`TXLINE_GUEST_JWT_URL`, and a valid `TXLINE_API_TOKEN` — see `.env.example`.
+Alternatively, export `TXLINE_API_BASE_URL`, `TXLINE_GUEST_JWT_URL`,
+`TXLINE_API_TOKEN`, and optionally `TXLINE_FIXTURE_ID` directly in your shell.
+The capture command overwrites the committed JSON files, so run it only when
+you mean to replace the demo fixture.

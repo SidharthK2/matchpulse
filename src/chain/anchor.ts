@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as anchor from "@anchor-lang/core";
@@ -69,12 +75,16 @@ const idlPath = join(repoRoot, "target", "idl", "matchpulse.json");
 function loadOrCreateKeypair(filename: string): anchor.web3.Keypair {
   const path = join(keysDir, filename);
   if (existsSync(path)) {
+    chmodSync(path, 0o600);
     const secret = Uint8Array.from(JSON.parse(readFileSync(path, "utf8")));
     return anchor.web3.Keypair.fromSecretKey(secret);
   }
   const keypair = anchor.web3.Keypair.generate();
-  mkdirSync(keysDir, { recursive: true });
-  writeFileSync(path, JSON.stringify(Array.from(keypair.secretKey)));
+  mkdirSync(keysDir, { recursive: true, mode: 0o700 });
+  chmodSync(keysDir, 0o700);
+  writeFileSync(path, JSON.stringify(Array.from(keypair.secretKey)), {
+    mode: 0o600,
+  });
   return keypair;
 }
 

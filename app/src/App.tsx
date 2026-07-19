@@ -54,7 +54,10 @@ const EVENT_ICON: Record<MatchEvent["kind"], ReactNode> = {
   card: "\u{1F7E8}",
   chance: "⚡",
   phase: (
-    <Megaphone className="inline-block h-3.5 w-3.5 text-amber-400" aria-hidden />
+    <Megaphone
+      className="inline-block h-3.5 w-3.5 text-amber-400"
+      aria-hidden
+    />
   ),
   info: "·",
 };
@@ -164,7 +167,7 @@ function computeStages(
     },
     {
       id: "verified",
-      label: "Proof",
+      label: state.chainMode === "memory" ? "Result" : "Proof",
       done: !!state.verification?.validated,
     },
     {
@@ -269,11 +272,15 @@ function HalftimeBanner({
           <span className="font-medium">
             {bothIn
               ? "Both bets are in!"
+              : state.chainMode === "memory"
+              ? "Halftime — market open. Place both predictions."
               : "Halftime — market open. Place both bets."}
           </span>
           <span className="truncate text-xs text-amber-300/80">
             {bothIn && countdown !== null
               ? `Locks in ${countdown}s at second-half kickoff.`
+              : state.chainMode === "memory"
+              ? "Suggested path: Player A = YES · Player B = NO."
               : "The replay waits; the market locks at kickoff."}
           </span>
         </div>
@@ -281,10 +288,16 @@ function HalftimeBanner({
       <Button
         size="sm"
         className="border-amber-400 bg-amber-500 text-black hover:bg-amber-400"
-        disabled={disabled}
+        disabled={disabled || (state.chainMode === "memory" && !bothIn)}
         onClick={onContinue}
       >
-        {bothIn ? "Kick off now" : "Skip to second half"}
+        {state.chainMode === "memory"
+          ? bothIn
+            ? "Continue to full time"
+            : "Add both predictions"
+          : bothIn
+          ? "Kick off now"
+          : "Skip to second half"}
       </Button>
     </div>
   );
@@ -298,13 +311,16 @@ function HalftimeBanner({
 function FullTimeBanner({ state }: { state: DemoState }) {
   const { market, verification, replay } = state;
   if (!market || replay.phase !== "FINAL") return null;
+  const simulated = state.chainMode === "memory";
 
   if (market.status === "locked" && !verification) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-sky-500 bg-sky-950/40 px-3 py-2 text-sm text-sky-200">
         <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
         <span className="font-medium">
-          Full time! Proving the final score on-chain&hellip;
+          {simulated
+            ? "Full time! Checking the simulated result…"
+            : "Full time! Proving the final score on-chain…"}
         </span>
       </div>
     );
@@ -320,8 +336,9 @@ function FullTimeBanner({ state }: { state: DemoState }) {
         <span aria-hidden>&#127942;</span>
         <span className="font-medium">
           Final score {replay.participant1Goals}&ndash;
-          {replay.participant2Goals} proven on-chain &middot; Outcome{" "}
-          {market.outcome} &middot; {winnerLabel}
+          {replay.participant2Goals}{" "}
+          {simulated ? "checked in this browser" : "proven on-chain"} &middot;
+          Outcome {market.outcome} &middot; {winnerLabel}
         </span>
       </div>
     );
@@ -350,6 +367,15 @@ function WalletCard({
   const marketOpen = market?.status === "open";
   const disabled = !marketOpen || !!position || predictPending;
   const isWinner = state.winners.includes(wallet);
+  const isRefund =
+    !!market &&
+    (market.status === "void" ||
+      (market.status === "settled" && state.winners.length === 0));
+  const claimAmount = isRefund
+    ? market?.stakeSol
+    : market && state.winners.length > 0
+    ? market.potSol / state.winners.length
+    : undefined;
 
   const canClaim =
     !!position &&
@@ -415,9 +441,8 @@ function WalletCard({
                 disabled={claimPending}
                 onClick={() => onClaim(wallet)}
               >
-                Claim{" "}
-                {market?.status === "void" ? market.stakeSol : market?.potSol}{" "}
-                SOL
+                Claim {claimAmount}{" "}
+                {state.chainMode === "memory" ? "simulated SOL" : "SOL"}
               </Button>
             )}
 
@@ -425,14 +450,16 @@ function WalletCard({
               <div
                 className={cn(
                   "font-medium",
-                  market?.status === "void"
-                    ? "text-muted-foreground"
-                    : "text-emerald-400"
+                  isRefund ? "text-muted-foreground" : "text-emerald-400"
                 )}
               >
-                {market?.status === "void"
-                  ? `Player ${wallet} refunded ${position.payoutSol} SOL — market voided`
-                  : `Player ${wallet} won ${position.payoutSol} SOL — final score verified by TxLINE`}
+                {isRefund
+                  ? `Player ${wallet} refunded ${position.payoutSol} SOL — no winning side`
+                  : `Player ${wallet} won ${position.payoutSol} SOL — ${
+                      state.chainMode === "memory"
+                        ? "browser simulation complete"
+                        : "final score verified by TxLINE"
+                    }`}
               </div>
             )}
 
@@ -475,8 +502,10 @@ function OddsSummary({ state }: { state: DemoState }) {
     const no = 100 - yes;
     return (
       <p className="text-sm leading-snug text-muted-foreground">
-        Within the Total Goals template, TxLINE&rsquo;s real bookmaker consensus
-        picked the closest-to-even question: YES {yes}% &middot; NO {no}%
+        {state.chainMode === "memory"
+          ? "Demo odds calibration picked the closest-to-even question: "
+          : "Within the Total Goals template, TxLINE’s real bookmaker consensus picked the closest-to-even question: "}
+        YES {yes}% &middot; NO {no}%
       </p>
     );
   }
@@ -493,7 +522,9 @@ function OnChainEvidence({ state }: { state: DemoState }) {
   return (
     <details className="group rounded-lg border p-3">
       <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground select-none">
-        On-chain evidence{" "}
+        {state.chainMode === "memory"
+          ? "Simulation details"
+          : "On-chain evidence"}{" "}
         <span className="text-xs group-open:hidden">(show)</span>
         <span className="hidden text-xs group-open:inline">(hide)</span>
       </summary>
@@ -652,6 +683,16 @@ function ChainStatusBadge({
       </Badge>
     );
   }
+  if (mock) {
+    return (
+      <Badge
+        variant="outline"
+        className="border-amber-500 bg-amber-950/40 text-amber-300 uppercase"
+      >
+        Browser Simulation
+      </Badge>
+    );
+  }
   if (state.chainMode === "anchor") {
     const network = state.cluster?.includes("devnet")
       ? "devnet"
@@ -752,22 +793,54 @@ function App() {
             </p>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            Real TxLINE replay &middot; on-chain SOL escrow &middot; TxLINE
-            proof settlement
+            {mock ? (
+              <>
+                Guided judge scenario &middot; simulated SOL escrow &middot; no
+                transactions sent
+              </>
+            ) : state.chainMode === "memory" ? (
+              <>
+                TxLINE replay &middot; simulated SOL escrow &middot; no on-chain
+                transactions
+              </>
+            ) : (
+              <>
+                Real TxLINE replay &middot; on-chain SOL escrow &middot; TxLINE
+                proof settlement
+              </>
+            )}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          {mock && (
-            <Badge
-              variant="outline"
-              className="border-amber-500 bg-amber-950/40 text-amber-400 uppercase"
-            >
-              Mock
-            </Badge>
-          )}
           <ChainStatusBadge state={state} connected={connected} mock={mock} />
         </div>
       </header>
+
+      {mock && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/60 bg-amber-950/25 px-3 py-2 text-sm text-amber-100">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <strong>Browser Simulation</strong>
+            <span className="text-xs text-amber-200/80">
+              Market, escrow, proof, and payout actions run only in this page;
+              no wallet or Solana transaction is used.
+            </span>
+          </div>
+          <Button
+            asChild
+            size="xs"
+            variant="outline"
+            className="border-amber-400/60 bg-amber-950/40 text-amber-100 hover:bg-amber-900/60"
+          >
+            <a
+              href={new URL("demo.mp4", document.baseURI).toString()}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Watch 105s real on-chain demo <span aria-hidden>↗</span>
+            </a>
+          </Button>
+        </div>
+      )}
 
       <FailureAlert state={state} />
       <ProgressStrip state={state} />
@@ -806,10 +879,10 @@ function App() {
                   onClick={() => send({ type: "start" })}
                 >
                   {replay.status === "idle"
-                    ? "Run demo"
+                    ? "Run live demo"
                     : replay.status === "finished"
-                    ? "Replay"
-                    : "Restart"}
+                    ? "Run again"
+                    : "Start over"}
                 </Button>
               </div>
               {replay.status === "playing" && !trigger.fired && (
@@ -835,7 +908,9 @@ function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <strong className="text-sm">
                     {state.verification.validated
-                      ? "TxLINE result proven on-chain"
+                      ? state.chainMode === "memory"
+                        ? "Simulated result check passed"
+                        : "TxLINE result proven on-chain"
                       : "TxLINE proof failed"}
                   </strong>
                   {state.verification.tx && (
@@ -903,7 +978,9 @@ function App() {
                     <strong className="font-mono">{market.potSol} SOL</strong>
                   </span>
                   <span className="text-muted-foreground">
-                    Winning side splits the on-chain escrow
+                    Winning side splits the{" "}
+                    {state.chainMode === "memory" ? "simulated" : "on-chain"}{" "}
+                    escrow
                   </span>
                 </div>
                 <OnChainEvidence state={state} />

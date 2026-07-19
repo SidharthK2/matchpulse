@@ -1,117 +1,105 @@
-// Dev-only mock DemoState + a tiny local reducer so ?mock=1 can be clicked
-// through without a server. Never imported outside dev fallback.
+// Browser-only judge simulation used by ?mock=1 and the GitHub Pages build.
+// It has no server, wallet, RPC connection, or on-chain side effects.
 //
-// The default snapshot below starts at the halftime pause (replay.status ===
-// "paused"), which exercises: the six-stage progress strip (stages 1-3 done,
-// 4-6 pending), the "Continue second half" banner, and — once the operator
-// clicks Continue twice in a row (the second click is invalid because the
-// replay is no longer paused) — the FAILED-timeline red alert. Predict twice
-// for the same wallet or claim before settlement to see the same alert.
+// The opening snapshot is deliberately paused at halftime with an open market,
+// so a judge can immediately Predict → Continue → Claim. The start command
+// always restores this exact snapshot instead of entering an idle state that a
+// browser-only demo has no replay engine to advance.
 import type { ClientCommand, DemoState } from "./types";
 
-function fakeAddr(prefix: string): string {
-  return `Mock${prefix}${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function fakeTx(): string {
-  return `MockTx${Math.random().toString(36).slice(2, 12)}`;
+function simulationRef(kind: string): string {
+  return `browser-${kind}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 function iso(): string {
   return new Date().toISOString();
 }
 
-export const initialMockState: DemoState = {
-  fixture: {
-    fixtureId: "600123456",
-    participant1: "Testland",
-    participant2: "Republic of Mock",
-  },
-  replay: {
-    status: "paused",
-    lastSequence: 30,
-    phase: "HT",
-    minute: 45,
-    participant1Goals: 1,
-    participant2Goals: 1,
-  },
-  events: [
-    {
-      sequence: 2,
-      minute: 1,
-      phase: "H1",
-      kind: "phase",
-      label: "Kick-off — first half under way",
+export function createInitialMockState(): DemoState {
+  return {
+    fixture: {
+      fixtureId: "18237038",
+      participant1: "France",
+      participant2: "Spain",
     },
-    {
-      sequence: 12,
-      minute: 9,
-      phase: "H1",
-      kind: "goal",
-      label: "GOAL — Testland (1-0)",
-    },
-    {
-      sequence: 18,
-      minute: 24,
-      phase: "H1",
-      kind: "chance",
-      label: "Shot on goal",
-    },
-    {
-      sequence: 25,
-      minute: 38,
-      phase: "H1",
-      kind: "goal",
-      label: "GOAL — Republic of Mock (1-1)",
-    },
-    {
-      sequence: 30,
-      minute: 45,
+    replay: {
+      status: "paused",
+      lastSequence: 30,
       phase: "HT",
-      kind: "phase",
-      label: "Halftime — the whistle blows",
+      minute: 45,
+      participant1Goals: 0,
+      participant2Goals: 1,
     },
-  ],
-  trigger: { fired: true, firedAtSequence: 30 },
-  threshold: {
-    n: 4,
-    oddsDerived: true,
-    oddsLine: 3.5,
-    overImpliedPct: 54,
-  },
-  market: {
-    address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
-    status: "open",
-    question: "Will the match finish with at least 4 goals?",
-    halftimeParticipant1Goals: 1,
-    halftimeParticipant2Goals: 1,
-    openingSequence: 30,
-    stakeSol: 0.1,
-    potSol: 0.2,
-    txs: {
-      create: "3rP8n6qJ1TZ9k2s5F4vXWc6oGmYtLh8dQeR7uAbNcVxK",
+    events: [
+      {
+        sequence: 2,
+        minute: 1,
+        phase: "H1",
+        kind: "phase",
+        label: "Kick-off — first half under way",
+      },
+      {
+        sequence: 15,
+        minute: 21,
+        phase: "H1",
+        kind: "goal",
+        label: "GOAL — Spain (0-1)",
+      },
+      {
+        sequence: 24,
+        minute: 37,
+        phase: "H1",
+        kind: "chance",
+        label: "France shot saved",
+      },
+      {
+        sequence: 30,
+        minute: 45,
+        phase: "HT",
+        kind: "phase",
+        label: "Halftime — Spain lead 0-1",
+      },
+    ],
+    trigger: { fired: true, firedAtSequence: 30 },
+    threshold: {
+      n: 3,
+      oddsDerived: true,
+      oddsLine: 2.5,
+      overImpliedPct: 54,
     },
-  },
-  positions: [],
-  winners: [],
-  timeline: [
-    { at: "2026-07-18T14:00:00Z", message: "Replay started." },
-    { at: "2026-07-18T14:09:00Z", message: "First-half goal (1-0)." },
-    { at: "2026-07-18T14:09:40Z", message: "First-half goal (1-1)." },
-    { at: "2026-07-18T14:10:00Z", message: "Halftime reached (1-1)." },
-    {
-      at: "2026-07-18T14:10:01Z",
-      message:
-        "Trigger fired at sequence 30. Threshold N=4 (odds-derived, line 3.5).",
+    market: {
+      address: "browser-simulation-market",
+      status: "open",
+      question: "Will the match finish with at least 3 goals?",
+      halftimeParticipant1Goals: 0,
+      halftimeParticipant2Goals: 1,
+      openingSequence: 30,
+      stakeSol: 0.1,
+      potSol: 0,
+      txs: {},
     },
-    {
-      at: "2026-07-18T14:10:02Z",
-      message: "Market created and opened.",
-    },
-  ],
-  chainMode: "anchor",
-  cluster: "http://localhost:8899",
-};
+    positions: [],
+    winners: [],
+    timeline: [
+      {
+        at: "2026-07-18T14:00:00Z",
+        message: "Browser simulation loaded: France vs Spain.",
+      },
+      { at: "2026-07-18T14:09:00Z", message: "Spain score (0-1)." },
+      { at: "2026-07-18T14:10:00Z", message: "Halftime reached (0-1)." },
+      {
+        at: "2026-07-18T14:10:01Z",
+        message:
+          "Trigger fired at sequence 30. Threshold N=3 (demo odds line 2.5).",
+      },
+      {
+        at: "2026-07-18T14:10:02Z",
+        message: "Simulated market created and opened.",
+      },
+    ],
+    chainMode: "memory",
+  };
+}
 
 /** Client-side resolution of the second half, used both when the operator
  * sends {type:"continue"} and (in a real server) after the grace-period/
@@ -120,11 +108,14 @@ export const initialMockState: DemoState = {
 function resolveSecondHalf(state: DemoState, note: string): DemoState {
   const market = state.market;
   if (!market) return state;
+  const winners = state.positions
+    .filter((position) => position.prediction === "NO")
+    .map((position) => position.wallet);
   const settledMarket = {
     ...market,
     status: "settled" as const,
     outcome: "NO" as const,
-    txs: { ...market.txs, lock: fakeTx(), settle: fakeTx() },
+    txs: { ...market.txs },
   };
   return {
     ...state,
@@ -133,8 +124,8 @@ function resolveSecondHalf(state: DemoState, note: string): DemoState {
       status: "finished",
       phase: "FINAL",
       minute: 90,
-      participant1Goals: 2,
-      participant2Goals: 1,
+      participant1Goals: 0,
+      participant2Goals: 2,
       lastSequence: 58,
     },
     events: [
@@ -151,7 +142,7 @@ function resolveSecondHalf(state: DemoState, note: string): DemoState {
         minute: 71,
         phase: "H2",
         kind: "goal",
-        label: "GOAL — Testland (2-1)",
+        label: "GOAL — Spain (0-2)",
       },
       {
         sequence: 58,
@@ -164,17 +155,23 @@ function resolveSecondHalf(state: DemoState, note: string): DemoState {
     market: settledMarket,
     verification: {
       validated: true,
-      summary: "TxLINE proof validated: total goals 3 < N (4). Outcome NO.",
-      tx: fakeTx(),
+      summary:
+        "Browser simulation check: final total 2 < threshold 3. Outcome NO.",
     },
-    winners: ["B"],
+    winners,
     timeline: [
       ...state.timeline,
       { at: iso(), message: note },
-      { at: iso(), message: "Second-half kickoff. Market locked." },
-      { at: iso(), message: "Final score 2-1. Match finalised." },
-      { at: iso(), message: "TxLINE proof validated. Outcome NO." },
-      { at: iso(), message: "Market settled. Winner: B." },
+      { at: iso(), message: "Second-half kickoff. Simulated market locked." },
+      { at: iso(), message: "Final score 0-2. Match finalised." },
+      { at: iso(), message: "Simulated result check passed. Outcome NO." },
+      {
+        at: iso(),
+        message:
+          winners.length > 0
+            ? `Market settled. Winner: ${winners.join(" & ")}.`
+            : "Market settled. No NO position was entered.",
+      },
     ],
   };
 }
@@ -186,30 +183,13 @@ function withFailure(state: DemoState, message: string): DemoState {
   };
 }
 
-/** Tiny local reducer purely for interactive render-checking under ?mock=1. */
+/** Reducer for the interactive browser simulation. */
 export function applyMockCommand(
   state: DemoState,
   cmd: ClientCommand
 ): DemoState {
   if (cmd.type === "start") {
-    return {
-      ...initialMockState,
-      replay: {
-        status: "idle",
-        lastSequence: 0,
-        phase: "PRE",
-        participant1Goals: 0,
-        participant2Goals: 0,
-      },
-      events: [],
-      trigger: { fired: false },
-      threshold: undefined,
-      market: undefined,
-      positions: [],
-      verification: undefined,
-      winners: [],
-      timeline: [{ at: iso(), message: "Replay started." }],
-    };
+    return createInitialMockState();
   }
 
   if (cmd.type === "predict") {
@@ -225,18 +205,23 @@ export function applyMockCommand(
         `predict FAILED: wallet ${cmd.wallet} already has a position.`
       );
     }
+    const nextPositions = [
+      ...state.positions,
+      {
+        wallet: cmd.wallet,
+        address: simulationRef(`position-${cmd.wallet.toLowerCase()}`),
+        prediction: cmd.prediction,
+        tx: simulationRef(`prediction-${cmd.wallet.toLowerCase()}`),
+        claimed: false,
+      },
+    ];
     return {
       ...state,
-      positions: [
-        ...state.positions,
-        {
-          wallet: cmd.wallet,
-          address: fakeAddr(`Pos${cmd.wallet}`),
-          prediction: cmd.prediction,
-          tx: fakeTx(),
-          claimed: false,
-        },
-      ],
+      market: {
+        ...state.market,
+        potSol: nextPositions.length * state.market.stakeSol,
+      },
+      positions: nextPositions,
       timeline: [
         ...state.timeline,
         {
@@ -289,19 +274,26 @@ export function applyMockCommand(
       );
     }
     const payoutSol =
-      market.status === "void" ? market.stakeSol : market.potSol;
+      market.status === "void" || state.winners.length === 0
+        ? market.stakeSol
+        : market.potSol / state.winners.length;
     return {
       ...state,
       positions: state.positions.map((p) =>
         p.wallet === cmd.wallet
-          ? { ...p, claimed: true, payoutSol, claimTx: fakeTx() }
+          ? {
+              ...p,
+              claimed: true,
+              payoutSol,
+              claimTx: simulationRef(`claim-${cmd.wallet.toLowerCase()}`),
+            }
           : p
       ),
       timeline: [
         ...state.timeline,
         {
           at: iso(),
-          message: `Wallet ${cmd.wallet} claimed ${payoutSol} SOL.`,
+          message: `Wallet ${cmd.wallet} claimed ${payoutSol} simulated SOL.`,
         },
       ],
     };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClientCommand, DemoState } from "./types";
-import { applyMockCommand, initialMockState } from "./mock";
+import { applyMockCommand, createInitialMockState } from "./mock";
 
 const MAX_BACKOFF_MS = 8000;
 
@@ -21,23 +21,39 @@ export interface DemoConnection {
   send: (cmd: ClientCommand) => void;
 }
 
-export function useDemoState(): DemoConnection {
-  const mockRequested =
-    typeof window !== "undefined" &&
+function browserSimulationRequested(): boolean {
+  if (typeof window === "undefined") return false;
+  const explicitlyRequested =
     new URLSearchParams(window.location.search).get("mock") === "1";
+  const isGitHubPages = window.location.hostname.endsWith(".github.io");
+  return explicitlyRequested || isGitHubPages;
+}
 
-  const [state, setState] = useState<DemoState | null>(null);
+export function useDemoState(): DemoConnection {
+  const mockRequested = browserSimulationRequested();
+
+  const [state, setState] = useState<DemoState | null>(() =>
+    mockRequested ? createInitialMockState() : null
+  );
   const [connected, setConnected] = useState(false);
-  const [mock, setMock] = useState(false);
+  const [mock, setMock] = useState(mockRequested);
   const wsRef = useRef<WebSocket | null>(null);
   const attemptRef = useRef(0);
-  const mockRef = useRef(false);
+  const mockRef = useRef(mockRequested);
   const stateRef = useRef<DemoState | null>(null);
   stateRef.current = state;
 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+
+    // Pages and ?mock=1 are self-contained browser simulations. Do not make a
+    // misleading WebSocket attempt to the static host before showing the demo.
+    if (mockRequested) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     function scheduleReconnect() {
       if (cancelled || mockRef.current) return;
@@ -51,7 +67,7 @@ export function useDemoState(): DemoConnection {
       mockRef.current = true;
       setMock(true);
       setConnected(false);
-      setState(initialMockState);
+      setState(createInitialMockState());
     }
 
     function connect() {

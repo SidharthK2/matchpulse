@@ -1,6 +1,6 @@
-# MatchPulse — Frozen MVP Specification (v1.3)
+# MatchPulse — Frozen MVP Specification (v1.3.2)
 
-> Status: FROZEN 2026-07-18 (v1.3). Changes require a deliberate amendment noted in the changelog at the bottom. Anything not in this document is out of scope.
+> Status: FROZEN 2026-07-19 (v1.3.2). Changes require a deliberate amendment noted in the changelog at the bottom. Anything not in this document is out of scope.
 
 ## Product definition
 
@@ -89,7 +89,10 @@ Odds **enhance** the trigger; they are never a hard dependency. If halftime odds
 - The keeper locks the market on the first processed update with phase `H2` (second-half kickoff). No positions are accepted after locking.
 - In replay, halftime pacing is under our control, so the prediction window is as long as the demo needs. A live deployment would need a guaranteed minimum window; that is out of scope.
 
-For the MVP, the keeper is trusted to create and lock markets promptly. This is not presented as MEV-safe production infrastructure.
+For the MVP, the keeper is trusted to create and lock markets promptly. It also
+supplies the recorded opening score, sequence/hash, threshold derivation, and
+`requires_proof` flag; those opening inputs are not oracle-validated by the
+program. This is not presented as MEV-safe production infrastructure.
 
 ## Settlement rule
 
@@ -108,7 +111,12 @@ VOID if the fixture is abandoned/cancelled
      or a valid final TxLINE proof cannot be obtained
 ```
 
-A final record must represent `game_finalised` (`statusId = 100`, `period = 100`). The application still inspects the specific phase/status to distinguish a settleable finish from abandonment. The first MVP supports one completed group-stage fixture, avoiding extra-time and penalty-shootout ambiguity.
+A raw final score record must have `Action === "game_finalised"` and
+`StatusId === 100`. Real score records have no top-level `Period`; full-match
+`period === 100` is carried by each `statsToProve[]` entry returned by the
+stat-validation endpoint and is enforced during proof settlement. The first MVP
+supports one completed group-stage fixture, avoiding extra-time and
+penalty-shootout ambiguity.
 
 ## TxLINE's indispensable role
 
@@ -119,7 +127,10 @@ TxLINE is used for all four critical stages:
 3. TxLINE StablePrice consensus odds calibrate the market threshold.
 4. TxLINE's Solana-anchored proof validates the final goal total used for settlement.
 
-The market cannot be created, calibrated, or credibly settled without TxLINE data. Odds are load-bearing (they select the question), not decorative — with a specified degradation path when absent.
+The selected real demo uses TxLINE at all four stages. Score data is essential
+to the trigger and proof-backed settlement; odds are load-bearing when present
+because they select the question, with the explicitly labelled fallback above
+for a fixture that lacks usable totals odds.
 
 ## On-chain design
 
@@ -151,6 +162,12 @@ locked_at
 outcome
 opening_payload_hash
 settlement_proof_hash
+stake_lamports
+yes_count
+no_count
+pot_lamports
+claimed_lamports
+requires_proof
 bump
 ```
 
@@ -188,6 +205,7 @@ Fields:
 market
 user
 prediction
+claimed
 submitted_at
 bump
 ```
@@ -205,9 +223,19 @@ Prediction values:
 
 - A configured keeper creates and locks markets from normalized TxLINE updates.
 - Any wallet may create its own Position PDA while the market is open.
-- Settlement should be permissionless when supplied with a valid TxLINE proof.
-- The authority may void a market only for explicitly supported failure conditions.
+- Settlement is permissionless when supplied with a valid TxLINE proof.
+- On a market created with `requires_proof = true`, the authority-only
+  `settle_market` fallback is rejected, so it cannot write a YES/NO outcome.
+- The creator supplies `requires_proof` and the other opening fields; their
+  truth is not independently established by the MatchPulse program.
+- The authority can void any Open or Locked market. The intended policy is to
+  do so only for abandonment/cancellation or unavailable proof, but the program
+  does not verify a void reason. Void positions are refundable.
 - Every authority action is visible on-chain.
+
+Therefore “proof-enforced” applies narrowly to the YES/NO outcome of a market
+already pinned to proof settlement. Keeper timing, opening inputs, and the
+choice to void instead of settle remain trusted.
 
 ## TxLINE proof target
 
@@ -221,12 +249,10 @@ Settlement uses full-match goal stat keys `1` (participant 1 goals) and `2` (par
 
 The threshold is static and known at creation, so neither predicate depends on on-chain captured opening state.
 
-If atomic CPI integration cannot be completed before submission, the honest fallback is:
-
-1. Execute and display TxLINE's on-chain validation.
-2. Record its proof data and transaction receipt.
-3. Have the keeper submit the resulting outcome to MatchPulse.
-4. Clearly label settlement as auditable but not yet atomically trustless.
+The atomic CPI integration is implemented. The legacy authority settlement
+instruction remains only for fixtures created with `requires_proof = false` and
+is labelled keeper-submitted. There is no silent fallback if a proof-pinned
+settlement fails.
 
 ## Normalized off-chain update
 
@@ -256,16 +282,19 @@ Raw field names must be mapped from observed TxLINE payloads rather than guessed
 
 ## Demo fixture
 
-Use one completed World Cup group-stage fixture available through TxLINE historical replay (fixtures starting between two weeks and six hours ago).
+The selected fixture is World Cup fixture `18237038`, France v Spain on
+2026-07-14 (HT 0–1, final 0–2), completed in regulation. The repository
+contains captured JSON for:
 
-The fixture ID is configuration. Before integration is considered complete, the repository must contain captured JSON for:
-
-- The full real score replay sequence, including the `HT` record and a later `game_finalised` record.
+- The full real score replay sequence, including raw
+  `Action === "halftime_finalised"` and later `game_finalised` records (the
+  adapter normalizes these phases to `HT` and `FINAL`).
 - The fixture's real fixture ID.
 - The halftime-time odds data (or a recorded determination that no totals market / odds replay is available, activating fallback mode).
 - The settlement Merkle proof data for goal stat keys `1` and `2` — captured at fixture-selection time, not fetched fresh at demo time, since proof-endpoint retention for old fixtures is unconfirmed.
 
-Mock data remains available only for local tests.
+Mock data remains available for isolated engine tests and the explicitly
+labelled in-memory demo; the captured fixture is the default local replay.
 
 ## Demo sequence
 
@@ -345,7 +374,11 @@ Checked against [txoracle.json](https://github.com/txodds/tx-on-chain/blob/main/
 
 ## Changelog
 
-- **v1.3.1 (2026-07-18):** Trust-gap fixes from external review. (1) `requires_proof` flag on Market: set at creation when a TxLINE proof exists; the authority fallback `settle_market` is rejected on-chain for such markets (`ProofRequired`) — proof settlement cannot be bypassed. (2) `close_market` requires all owed payouts claimed (`PayoutsOutstanding`) — the authority can never sweep the pot from unclaimed winners. (3) Halftime pause is now deterministic: replay holds at HT until both demo positions land (auto-continue), an explicit continue command, or a long safety timeout — replacing the unreliable 5-second window. (4) Memory-mode settlement is labeled SIMULATED; on-chain wording is reserved for the real CPI. (5) Replay updates are serialized behind the previous chain action.
+- **v1.3.2 (2026-07-19):** Documentation-only reconciliation before
+  submission: recorded the observed final-record shape (no top-level Period),
+  the shipped CPI path, complete state fields, exact authority/void trust
+  boundary, and the selected captured fixture. No program behaviour changed.
+- **v1.3.1 (2026-07-18):** Trust-gap fixes from external review. (1) `requires_proof` flag on Market: set at creation when a TxLINE proof exists; the authority fallback `settle_market` is rejected on-chain for such markets (`ProofRequired`) — it cannot write a YES/NO outcome on a proof-pinned market. (2) `close_market` requires all owed payouts claimed (`PayoutsOutstanding`) — the authority can never sweep the pot from unclaimed winners. (3) Halftime pause is now deterministic: replay holds at HT until both demo positions land (auto-continue), an explicit continue command, or a long safety timeout — replacing the unreliable 5-second window. (4) Memory-mode settlement is labeled SIMULATED; on-chain wording is reserved for the real CPI. (5) Replay updates are serialized behind the previous chain action.
 - **v1.3 (2026-07-18):** Stakes layer added (un-freezing the payouts non-goal in bounded form). `predict` escrows a flat 0.1 SOL stake into the Market PDA; new permissionless `claim` pays winners an equal pot split (refunds on Void or zero-winner markets); `close_position` refuses to close a position with an unclaimed payout; the demo sweep also voids orphaned Open/Locked markets from aborted runs so re-runs are always self-healing. Verified: 18 anchor tests incl. exact-payout assertion; full e2e with winner claiming 0.2 SOL on-chain.
 - **v1.2 (2026-07-18):** All three integration prerequisites completed. (1) Real TxLINE data captured for World Cup fixture 18237038 (France v Spain) via the devnet free-tier subscription flow — score replay, halftime odds, and stat-key-1/2 settlement proofs — and the demo replays it by default. (2) `settle_market_with_proof` implemented: permissionless CPI into txoracle `validate_stat_v2` with the strategy built on-chain from market state, proof pinned to the market's fixture/stat keys/period; keeper-submitted `settle_market` remains as fallback for proof-less fixtures. Verified end to end on a validator with the oracle program + daily-roots account cloned from devnet. (3) Odds replayability confirmed (`asOf` parameter) — enhanced trigger mode on real data. Empirical finding recorded: `validate_stat_v2` returns `bool`, no revert on false predicate.
 - **v1.1.1 (2026-07-18):** Added `close_market` / `close_position` instructions (authority-only, valid only on Settled/Void markets; rent returned to payer). Rent hygiene enabling demo re-runs on the same validator — the Market PDA is deterministic per fixture, so a finished market must be closed before the fixture can be replayed. Outcomes are final before closing is possible; lifecycle semantics unchanged.

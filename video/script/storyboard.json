@@ -1,0 +1,45 @@
+{
+  "title": "MatchPulse — the right market, at the right moment",
+  "durationSeconds": 105,
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "scenes": [
+    {
+      "id": "problem",
+      "from": 0,
+      "to": 12,
+      "headline": "Thousands of moments. Manual markets cannot keep up."
+    },
+    {
+      "id": "product",
+      "from": 12,
+      "to": 23,
+      "headline": "Data → Template → Market → Proof → Payout"
+    },
+    {
+      "id": "trigger",
+      "from": 23,
+      "to": 42,
+      "headline": "Real TxLINE replay · automatic halftime trigger"
+    },
+    {
+      "id": "calibrate-and-escrow",
+      "from": 42,
+      "to": 61,
+      "headline": "54 / 46 calibration · 0.2 SOL escrowed on-chain"
+    },
+    {
+      "id": "proof",
+      "from": 61,
+      "to": 77,
+      "headline": "Automatic lock · TxLINE Merkle proof · deterministic result"
+    },
+    {
+      "id": "payout-and-vision",
+      "from": 77,
+      "to": 105,
+      "headline": "Winner paid · one template today, a dynamic registry tomorrow"
+    }
+  ]
+}

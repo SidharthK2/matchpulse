@@ -11,15 +11,19 @@ import type { ChainClient } from "../chain/types.ts";
 import type { ClientCommand } from "./types.ts";
 
 /**
- * MatchPulse demo server — CONTRACTS.md section 4. HTTP + WebSocket on port
- * 8787. `GET /` serves the built UI (app/dist), falling back to a minimal
- * placeholder page when it doesn't exist yet. WS endpoint at `/ws` pushes
- * the full DemoState snapshot on connect and after every state change.
+ * MatchPulse demo server — CONTRACTS.md section 4. HTTP + WebSocket on
+ * `PORT` (default 8787). `GET /` serves the built UI (app/dist), falling
+ * back to a minimal placeholder page when it doesn't exist yet. WS endpoint
+ * at `/ws` pushes the full DemoState snapshot on connect and after every
+ * state change.
  *
  * Run with: pnpm demo:mock
  */
 
-const PORT = 8787;
+const PORT = Number(process.env.PORT ?? 8787);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
+  throw new Error("PORT must be an integer between 1 and 65535");
+}
 const here = dirname(fileURLToPath(import.meta.url));
 const appDistDir = join(here, "..", "..", "app", "dist");
 

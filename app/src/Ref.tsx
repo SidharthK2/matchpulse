@@ -44,7 +44,7 @@ export function Ref({
   return (
     <span className={cn("font-mono text-xs text-muted-foreground", className)}>
       {label ? `${label}: ` : ""}
-      {short}
+      simulated
     </span>
   );
 }

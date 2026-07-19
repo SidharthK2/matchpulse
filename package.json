@@ -1,10 +1,16 @@
 {
   "name": "matchpulse",
+  "private": true,
   "description": "An autonomous live-sports market engine: the right provable market, launched at the right moment and settled on Solana.",
   "license": "ISC",
+  "packageManager": "pnpm@11.6.0",
+  "engines": {
+    "node": ">=22.18.0",
+    "pnpm": ">=10.0.0"
+  },
   "scripts": {
-    "lint:fix": "prettier \"*/**/*{.js,.ts}\" -w",
-    "lint": "prettier \"*/**/*{.js,.ts}\" --check",
+    "lint:fix": "prettier \"{app,migrations,scripts,src,tests}/**/*{.js,.ts}\" -w",
+    "lint": "prettier \"{app,migrations,scripts,src,tests}/**/*{.js,.ts}\" --check",
     "build:program": "anchor build",
     "test:program": "anchor test --validator legacy",
     "txodds:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/inspect-match-update.ts",
@@ -13,8 +19,11 @@
     "demo:local:yes": "MATCHPULSE_FIXTURE=mock MATCHPULSE_MOCK_VARIANT=yes node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/demo-local.ts",
     "demo:devnet": "MATCHPULSE_CHAIN=anchor MATCHPULSE_RPC_URL=https://api.devnet.solana.com node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/server/server.ts",
     "smoke:engine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine.smoke.ts && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/engine/engine-captured.smoke.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.txodds.json",
-    "check": "pnpm lint && pnpm typecheck && anchor test --validator legacy"
+    "typecheck:root": "tsc --noEmit -p tsconfig.txodds.json",
+    "typecheck:app": "pnpm --dir app exec tsc --noEmit",
+    "typecheck": "pnpm typecheck:root && pnpm typecheck:app",
+    "format:rust": "cargo fmt --all -- --check",
+    "check": "pnpm lint && pnpm typecheck && pnpm smoke:engine && pnpm format:rust && pnpm test:program"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.1.2",

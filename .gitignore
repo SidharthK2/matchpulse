@@ -7,6 +7,11 @@ test-ledger
 .yarn
 .surfpool
 .keys/
+/program-keypair.json
 .env
 .env.local
 app/dist/
+video/.cache/
+video/out/
+video/raw/
+video/public/generated/
